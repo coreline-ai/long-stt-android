@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.stt.benchmark.summary.CodexAuthPhase
 import com.stt.benchmark.summary.CodexAuthUiState
 import com.stt.benchmark.summary.SummaryRequestPolicy
@@ -19,9 +20,12 @@ import com.stt.benchmark.summary.SummaryStage
 import com.stt.benchmark.summary.SummaryUiState
 import com.stt.benchmark.ui.CompletedResultTarget
 import com.stt.benchmark.ui.common.FullTranscriptDialog
+import com.stt.benchmark.ui.common.TranscriptViewerNavigationFallback
 import com.stt.benchmark.ui.common.TranscriptExportActions
 import com.stt.benchmark.ui.common.TranscriptViewerSection
+import com.stt.benchmark.ui.common.transcriptViewerSafeBottomPadding
 import com.stt.benchmark.ui.theme.SttBenchmarkTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -126,6 +130,16 @@ class SummaryUiTest {
 
     @Test
     fun fullTranscriptViewerExposesEverySectionAndCloseAction() {
+        assertEquals(
+            TranscriptViewerNavigationFallback,
+            transcriptViewerSafeBottomPadding(0.dp),
+        )
+        assertEquals(
+            TranscriptViewerNavigationFallback,
+            transcriptViewerSafeBottomPadding(48.dp),
+        )
+        assertEquals(96.dp, transcriptViewerSafeBottomPadding(96.dp))
+
         var dismissed = false
         var saved = false
         var shared = false

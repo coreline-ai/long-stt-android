@@ -6,10 +6,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -43,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -54,6 +58,13 @@ internal enum class TranscriptViewerMode {
     LIBRARY,
     CHAT_CITATION,
 }
+
+// Some Samsung three-button navigation configurations report a consumed dialog inset.
+// Keep the same physical fallback for the library and citation viewers.
+internal val TranscriptViewerNavigationFallback = 72.dp
+
+internal fun transcriptViewerSafeBottomPadding(navigationBarBottom: Dp): Dp =
+    maxOf(navigationBarBottom, TranscriptViewerNavigationFallback)
 
 internal data class TranscriptViewerSection(
     val key: String,
@@ -76,6 +87,9 @@ internal fun FullTranscriptDialog(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val safeBottomPadding = transcriptViewerSafeBottomPadding(
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+    )
     val evidenceIndex = sections.indexOfFirst { it.key == initialSectionKey }.coerceAtLeast(0)
     LaunchedEffect(initialSectionKey, sections) {
         if (sections.isNotEmpty()) listState.scrollToItem(evidenceIndex)
@@ -95,7 +109,8 @@ internal fun FullTranscriptDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding(),
+                    .statusBarsPadding()
+                    .padding(bottom = safeBottomPadding),
             ) {
                 ViewerHeader(
                     title = title,
@@ -361,10 +376,7 @@ private fun CitationBottomAction(onDismiss: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // Some Samsung three-button navigation configurations report a consumed
-                // dialog inset. Keep a deterministic physical fallback so the primary action can
-                // never be covered by the system navigation surface.
-                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 72.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 16.dp),
         ) {
             Button(
                 onClick = onDismiss,
