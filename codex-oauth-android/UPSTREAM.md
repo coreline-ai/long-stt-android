@@ -68,7 +68,7 @@ ProviderProtocolAdapters.kt
 Kotlin 1.9.22에서는 nullable JSON 문자열에 대한 `when`을 exhaustive로 인정하지 않는다. 알 수 없는
 `tool_choice` 값도 기존처럼 아무 동작을 하지 않게 하므로 wire 동작은 바뀌지 않는다.
 
-빌드 의존성은 현재 앱 기준에 맞췄으며, source 차이는 위 Kotlin 호환 변경과 아래 state-first hardening으로 한정한다.
+빌드 의존성은 현재 앱 기준에 맞췄으며, source 차이는 위 Kotlin 호환 변경과 아래 state-first 및 OAuth browser task hardening으로 한정한다.
 
 | 항목 | upstream | 현재 모듈 |
 |---|---:|---:|
@@ -90,6 +90,16 @@ Kotlin 1.9.22에서는 nullable JSON 문자열에 대한 `when`을 exhaustive로
 - hostile callback 뒤 정상 callback이 성공하는 JVM 회귀 테스트를 추가했다.
 
 이 변경은 PKCE/token exchange 공개 계약을 바꾸지 않고 동일 기기 로컬 프로세스가 잘못된 callback으로 로그인 future를 선점하는 경로를 차단한다.
+
+### OAuth browser task isolation
+
+2026-08-26 Samsung Android 16 재현에서 Activity context로 연 Custom Tab이 host task 위에 남은 상태로 host process가 종료되면, launcher가 새 `MainActivity` 대신 고아 Chrome Activity를 복원하는 문제가 확인됐다.
+
+- `OAuthManager`는 context 종류와 무관하게 Custom Tab Intent에 `FLAG_ACTIVITY_NEW_TASK`를 추가한다.
+- 기존 browser Intent flags는 보존하며 flag 병합은 idempotent한 순수 정책으로 검증한다.
+- callback server, PKCE, token exchange와 정상 callback 뒤 host foreground 복귀 계약은 변경하지 않는다.
+
+이 차이는 browser-owned Activity를 host task에서 분리해 process death 이후 앱 launcher와 내부 navigation을 복구 가능하게 유지한다.
 
 ## 2026-08-07 검증 결과
 

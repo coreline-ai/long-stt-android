@@ -1,6 +1,6 @@
 # Long STT Android 문서 안내
 
-기준일: `2026-08-19 KST`
+기준일: `2026-08-26 KST`
 
 이 디렉터리는 현재 운영 문서와 과거 검토·실험 기록을 함께 보존한다. 상태가 충돌하면 아래 우선순위를 따른다.
 
@@ -21,6 +21,12 @@
 | [`../dev-plan/implement_20260819_160712.md`](../dev-plan/implement_20260819_160712.md) | 소스 구현·자동 검증 완료, OAuth 운영 설정·실기기 검증 대기 | 개인 Google Drive 직접·자동 업로드와 Drive 앱 공유 폴백 |
 
 진행 예정 문서는 현재 구현 정본이 아니다. 기능 완료 여부는 README와 최신 HANDOFF를 우선한다.
+
+## 최신 안정화 계획
+
+| 문서 | 상태 | 범위 |
+|---|---|---|
+| [`../dev-plan/implement_20260826_144432.md`](../dev-plan/implement_20260826_144432.md) | 구현·자동·Samsung smoke 완료, 실제 OAuth success/cancel 미실행 | OAuth browser task 격리와 앱·전사 탭 재진입 안정화 |
 
 ## 빌드·플랫폼 문서
 

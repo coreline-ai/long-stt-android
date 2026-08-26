@@ -101,9 +101,7 @@ class OAuthManager(
                 val customTab = CustomTabsIntent.Builder()
                     .setShowTitle(true)
                     .build()
-                if (browserContext !is Activity) {
-                    customTab.intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+                customTab.intent.flags = OAuthBrowserTaskPolicy.merge(customTab.intent.flags)
                 customTab.launchUrl(browserContext, Uri.parse(authUrl))
             }
             val result = OAuthCallbackAwaiter.await(callbackResult, config.callbackTimeoutMs)
@@ -488,6 +486,11 @@ class OAuthManager(
         const val MAX_DISCOVERY_RESPONSE_BYTES = 1024 * 1024
         const val HOST_FOREGROUND_SETTLE_MS = 300L
     }
+}
+
+/** Keep browser-owned OAuth UI out of the host app task across host process death. */
+internal object OAuthBrowserTaskPolicy {
+    fun merge(existingFlags: Int): Int = existingFlags or Intent.FLAG_ACTIVITY_NEW_TASK
 }
 
 internal object OAuthTokenRetryPolicy {

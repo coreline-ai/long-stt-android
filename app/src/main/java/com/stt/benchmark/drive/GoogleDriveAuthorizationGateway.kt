@@ -8,6 +8,8 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.auth.api.identity.RevokeAccessRequest
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.tasks.await
 
@@ -36,7 +38,7 @@ class GoogleDriveAuthorizationGateway(
             result.toGranted()
         }
     } catch (error: Throwable) {
-        Outcome.Failure(error.javaClass.simpleName.safeCode())
+        Outcome.Failure(DriveAuthorizationFailure.from(error))
     }
 
     fun consumeAuthorizationResult(intent: Intent?): Outcome {
@@ -44,7 +46,7 @@ class GoogleDriveAuthorizationGateway(
         return try {
             client().getAuthorizationResultFromIntent(intent).toGranted()
         } catch (error: Throwable) {
-            Outcome.Failure(error.javaClass.simpleName.safeCode())
+            Outcome.Failure(DriveAuthorizationFailure.from(error))
         }
     }
 
@@ -83,10 +85,41 @@ class GoogleDriveAuthorizationGateway(
             ?: Outcome.Failure("ACCESS_TOKEN_MISSING")
     }
 
-    private fun String.safeCode(): String = take(64).filter { it.isLetterOrDigit() || it == '_' }
-
     companion object {
         const val DRIVE_FILE_SCOPE_URI = "https://www.googleapis.com/auth/drive.file"
         val DRIVE_FILE_SCOPE = Scope(DRIVE_FILE_SCOPE_URI)
     }
+}
+
+/**
+ * Google Play services 세부 예외를 token·계정 정보 없이 앱이 복구 가능한 코드로 축소한다.
+ * UI와 저장소에는 이 코드 또는 그에 대응하는 안내만 전달한다.
+ */
+internal object DriveAuthorizationFailure {
+    const val DEVELOPER_CONFIGURATION = "AUTH_DEVELOPER_CONFIGURATION"
+    const val USER_CANCELLED = "AUTH_CANCELLED"
+
+    fun from(error: Throwable): String = (error as? ApiException)
+        ?.let { fromStatusCode(it.statusCode) }
+        ?: error.javaClass.simpleName.safeCode()
+
+    fun fromStatusCode(statusCode: Int): String = when (statusCode) {
+        CommonStatusCodes.DEVELOPER_ERROR -> DEVELOPER_CONFIGURATION
+        CommonStatusCodes.CANCELED -> USER_CANCELLED
+        else -> "AUTH_API_$statusCode"
+    }
+
+    fun userMessage(code: String): String = when (code) {
+        DEVELOPER_CONFIGURATION ->
+            "Google Drive 연결 설정이 이 앱과 일치하지 않습니다. " +
+                "Google Cloud OAuth의 앱 패키지와 Debug 서명 SHA-1을 확인하세요. (GD-OAUTH-SETUP)"
+
+        USER_CANCELLED -> "Google Drive 권한 승인을 취소했습니다. 필요하면 다시 연결하세요."
+        "DRIVE_SCOPE_DENIED" -> "Google Drive 파일 권한이 승인되지 않았습니다. 권한을 허용한 뒤 다시 연결하세요."
+        "ACCESS_TOKEN_MISSING" -> "Google Drive 접근 권한을 가져오지 못했습니다. 다시 연결하세요."
+        "AUTH_RESOLUTION_MISSING" -> "Google Drive 권한 화면을 열지 못했습니다. Google Play 서비스를 확인하세요."
+        else -> "Google Drive 권한을 확인하지 못했습니다. 다시 시도하세요."
+    }
+
+    private fun String.safeCode(): String = take(64).filter { it.isLetterOrDigit() || it == '_' }
 }

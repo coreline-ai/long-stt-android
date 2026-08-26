@@ -142,7 +142,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
                 } else {
                     _uiState.value = _uiState.value.copy(
                         connectionPhase = DriveConnectionPhase.ERROR,
-                        statusMessage = "Google Drive 권한을 확인하지 못했습니다. 다시 시도하세요.",
+                        statusMessage = DriveAuthorizationFailure.userMessage(outcome.code),
                     )
                 }
             }

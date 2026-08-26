@@ -31,7 +31,7 @@
   <img src="https://img.shields.io/badge/whisper.cpp-locked-111111?style=flat-square&logo=cplusplus&logoColor=white" alt="whisper.cpp commit 고정" />
 </p>
 <p>
-  <img src="https://img.shields.io/badge/Tests-308_passing-2E7D32?style=flat-square&logo=junit5&logoColor=white" alt="테스트 308개 통과" />
+  <img src="https://img.shields.io/badge/Tests-319_passing-2E7D32?style=flat-square&logo=junit5&logoColor=white" alt="테스트 319개 통과" />
   <img src="https://img.shields.io/badge/Samsung-Android_16_verified-1428A0?style=flat-square&logo=samsung&logoColor=white" alt="Samsung Android 16 검증" />
   <img src="https://img.shields.io/badge/ELF%2FAPK-16KB_ready-C07148?style=flat-square&logo=androidstudio&logoColor=white" alt="16KB page size 준비" />
   <img src="https://img.shields.io/badge/Release_source-verified-C07148?style=flat-square&logo=androidstudio&logoColor=white" alt="릴리스 소스 검증 완료" />
@@ -42,7 +42,7 @@
 </div>
 
 > [!NOTE]
-> **2026-08-20 소스 기준선:** API 36, 모델 무결성, OAuth state-first, production signing pipeline와 개인 Google Drive 직접 업로드 코드를 자동 검증했습니다. Samsung SM-S931N / Android 16 사용자·실장비 검증 기준일은 2026-08-14입니다. 전사와 녹음은 기기 안에서 처리하며, 외부 요약·전사 채팅·공유·TXT 저장·Google Drive 업로드는 사용자가 명시적으로 선택하거나 켠 자동 업로드에만 앱 경계를 넘습니다. 실제 Drive 계정 승인은 별도 실기기 확인이 필요합니다.
+> **2026-08-26 소스 기준선:** API 36, 모델 무결성, OAuth state-first·브라우저 task 격리, production signing pipeline와 개인 Google Drive 직접 업로드 코드를 자동 검증했습니다. Samsung SM-S931N / Android 16에서 외부 인증 Activity 고아 task 복구, 프로세스 재생성 뒤 첫 전사 탭, 네 탭·빠른 전환·홈 복귀를 데이터 보존 설치로 확인했습니다. 전사와 녹음은 기기 안에서 처리하며, 외부 요약·전사 채팅·공유·TXT 저장·Google Drive 업로드는 사용자가 명시적으로 선택하거나 켠 자동 업로드에만 앱 경계를 넘습니다. 실제 Drive 계정 승인은 별도 실기기 확인이 필요합니다.
 
 > [!NOTE]
 > **배포 정책:** Coreline은 권리 보유자로서 자체 릴리스의 배포 여부를 결정할 수 있습니다. Codex 관련 연동만으로 별도의 “Codex 정식 배포 승인”이 필요한 것은 아닙니다. 다만 배포 시에는 제3자 구성요소의 고지·라이선스와 사용하는 서비스의 적용 약관을 준수해야 합니다. 이 저장소의 개인 학습용 라이선스는 제3자에게 재배포 권한을 부여하지 않습니다.
@@ -255,11 +255,11 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 | 검증 항목 | 최신 결과 |
 |---|---|
-| 앱 JVM / Robolectric / Compose | **269 passed / 0 failed / 0 skipped** · Drive 연결 해제·자동 OFF 취소, 중복 work 차단, cache TXT·308 resumable 요청 계약을 포함해 완료 알림·TXT·공유 핵심 계약 확인 |
-| OAuth 모듈 | **44 passed / 0 failed / 0 skipped** · state 누락/불일치 loopback callback이 정상 로그인을 선점하지 않는 회귀 포함 |
+| 앱 JVM / Robolectric / Compose | **272 passed / 0 failed / 0 skipped** · `MainActivity singleTask`, Drive 연결 오류 분류·연결 해제·자동 OFF 취소, 중복 work 차단, cache TXT·308 resumable 요청과 완료 알림·TXT·공유 계약 확인 |
+| OAuth 모듈 | **47 passed / 0 failed / 0 skipped** · state 누락/불일치 loopback callback 차단과 Custom Tab `NEW_TASK` flag 병합·보존·idempotency 회귀 포함 |
 | Android lint / 산출물 | API 36 Release lint **0 errors / 40 warnings**, Release APK/AAB, 16KB alignment, Release surface gate 통과 |
 | 배포 서명 파이프라인 | keyless gate fail-closed, 일회성 외부 JKS로 signed AAB·`jarsigner`·SHA-256 provenance 종단간 검증 후 key 삭제 |
-| Samsung P0 | 데이터 보존 설치, 완료 CTA·알림 딥링크·cold start 복원 통과 |
+| Samsung P0 | 데이터 보존 설치, 완료 CTA·알림 딥링크·cold start 복원, 외부 인증 고아 task 복구, 프로세스 사망 뒤 첫 전사 탭, 네 탭·빠른 전환·홈 복귀 통과 |
 | Samsung P1 자동 smoke | 격리 deviceTest 8건 통과·실마이크/AICore 5건 opt-in 건너뜀, OAuth Keystore 2건 통과 |
 | 녹음 입력 전환 | 일반 입력 분류만 actor로 직렬화, 일시적 미확정 경로 확인, 변경 시 기존 청크 확정→새 청크 재시작, 200% 글자 안내 자동 검증 |
 | Google Drive 직접 업로드 | `drive.file` 단일 scope, 원문·token·경로 없는 job metadata, 연결 해제·자동 OFF 시 대기/실행 job 취소, `KEEP` 중복 차단, 308 `Range`·redirect 차단 자동 검증. 실제 Google 계정 승인·외부 업로드는 미실행 |
