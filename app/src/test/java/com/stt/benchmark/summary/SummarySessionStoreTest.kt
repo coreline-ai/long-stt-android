@@ -6,6 +6,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,5 +61,21 @@ class SummarySessionStoreTest {
         assertEquals(2_000L, updated.updatedAtMs)
         assertEquals("두 번째 요약", updated.summary)
         assertNotNull(store.find(source))
+    }
+
+    @Test
+    fun deleteRemovesOnlyTheRequestedSummarySource() {
+        val store = SummarySessionStore(context)
+        val other = SummaryRequestPolicy.Source(
+            SummarySessionStore.SourceType.TRANSCRIPTION_SESSION,
+            "stt_other_summary",
+        )
+        store.saveCompleted(source, "삭제 대상", nowMs = 1_000L)
+        store.saveCompleted(other, "보존 대상", nowMs = 2_000L)
+
+        assertTrue(store.delete(source))
+        assertNull(store.find(source))
+        assertNotNull(store.find(other))
+        assertTrue(store.delete(source))
     }
 }

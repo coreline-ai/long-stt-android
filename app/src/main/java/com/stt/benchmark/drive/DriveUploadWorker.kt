@@ -41,7 +41,15 @@ class DriveUploadWorker(
         }
         if (store.runnableJob(jobId) == null) return Result.success()
         var token = when (val outcome = authorization.authorize()) {
-            is GoogleDriveAuthorizationGateway.Outcome.Granted -> outcome.token
+            is GoogleDriveAuthorizationGateway.Outcome.Granted -> {
+                val expectedBinding = store.snapshot().settings.accountBindingId
+                if (!DriveAccountBinding.matches(expectedBinding, outcome.accountBindingId)) {
+                    authorization.clearToken(outcome.token)
+                    store.markAuthRequired(jobId)
+                    return Result.success()
+                }
+                outcome.token
+            }
             is GoogleDriveAuthorizationGateway.Outcome.NeedsUserAction,
             is GoogleDriveAuthorizationGateway.Outcome.Failure,
             -> {
@@ -147,7 +155,15 @@ class DriveUploadWorker(
                     authorization.clearToken(token)
                     if (runnableJobForArtifact(jobId, artifact) == null) return null
                     token = when (val refreshed = authorization.authorize()) {
-                        is GoogleDriveAuthorizationGateway.Outcome.Granted -> refreshed.token
+                        is GoogleDriveAuthorizationGateway.Outcome.Granted -> {
+                            val expectedBinding = store.snapshot().settings.accountBindingId
+                            if (!DriveAccountBinding.matches(expectedBinding, refreshed.accountBindingId)) {
+                                authorization.clearToken(refreshed.token)
+                                store.markAuthRequired(jobId)
+                                return null
+                            }
+                            refreshed.token
+                        }
                         is GoogleDriveAuthorizationGateway.Outcome.NeedsUserAction,
                         is GoogleDriveAuthorizationGateway.Outcome.Failure,
                         -> {

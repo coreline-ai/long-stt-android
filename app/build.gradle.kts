@@ -1,6 +1,8 @@
 import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.util.Properties
+import java.util.jar.JarFile
 
 plugins {
     id("com.android.application")
@@ -27,12 +29,58 @@ val releaseStoreFile = releaseSigningValue("longSttReleaseStoreFile", "LONG_STT_
 val releaseStorePassword = releaseSigningValue("longSttReleaseStorePassword", "LONG_STT_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = releaseSigningValue("longSttReleaseKeyAlias", "LONG_STT_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = releaseSigningValue("longSttReleaseKeyPassword", "LONG_STT_RELEASE_KEY_PASSWORD")
+val releaseCertificateSha256 = releaseSigningValue(
+    "longSttReleaseCertificateSha256",
+    "LONG_STT_RELEASE_CERT_SHA256",
+)?.replace(":", "")?.lowercase()
 val productionSigningConfigured = listOf(
     releaseStoreFile,
     releaseStorePassword,
     releaseKeyAlias,
     releaseKeyPassword,
+    releaseCertificateSha256,
 ).all { it != null }
+
+fun commandOutput(vararg command: String): String {
+    val standardOutput = ByteArrayOutputStream()
+    val errorOutput = ByteArrayOutputStream()
+    val result = project.exec {
+        commandLine(*command)
+        isIgnoreExitValue = true
+        this.standardOutput = standardOutput
+        this.errorOutput = errorOutput
+    }
+    check(result.exitValue == 0) {
+        "Required source verification command failed: ${command.firstOrNull().orEmpty()}"
+    }
+    return standardOutput.toString(Charsets.UTF_8.name()).trim()
+}
+
+fun normalizedGitRemote(value: String): String = value.trim().removeSuffix("/").removeSuffix(".git")
+
+fun signedJarLeafCertificateFingerprints(bundle: File): Set<String> {
+    val fingerprints = linkedSetOf<String>()
+    val buffer = ByteArray(8 * 1024)
+    JarFile(bundle, true).use { jar ->
+        val entries = jar.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entry.isDirectory || entry.name.startsWith("META-INF/", ignoreCase = true)) continue
+            jar.getInputStream(entry).use { input ->
+                while (input.read(buffer) >= 0) Unit
+            }
+            val entrySigners = entry.codeSigners.orEmpty()
+            check(entrySigners.isNotEmpty()) { "Release AAB contains unsigned content." }
+            entrySigners.forEach { signer ->
+                val leaf = signer.signerCertPath.certificates.firstOrNull() ?: return@forEach
+                fingerprints += MessageDigest.getInstance("SHA-256")
+                    .digest(leaf.encoded)
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }
+        }
+    }
+    return fingerprints
+}
 
 val verifyAssetProvenance = tasks.register("verifyAssetProvenance") {
     group = "verification"
@@ -107,6 +155,7 @@ val verifyReleaseSurface = tasks.register("verifyReleaseSurface") {
     dependsOn("processReleaseMainManifest")
     inputs.file("src/main/AndroidManifest.xml")
     inputs.files(fileTree("src/main/java") { include("**/*.kt") })
+    inputs.file("src/main/cpp/jni.c")
 
     doLast {
         val mergedManifest = fileTree(layout.buildDirectory) {
@@ -153,6 +202,16 @@ val verifyReleaseSurface = tasks.register("verifyReleaseSurface") {
         val mainActivity = file("src/main/java/com/stt/benchmark/MainActivity.kt").readText()
         check("if (BuildConfig.DEBUG)" in mainActivity) { "Automation receiver must remain Debug-gated" }
         check("enabled = BuildConfig.DEBUG" in mainActivity) { "Automation intents must remain Debug-gated" }
+        val nativeBridge = file("src/main/cpp/jni.c").readText()
+        check(
+            "#ifdef NDEBUG" in nativeBridge &&
+                "whisper_log_set(long_stt_discard_log" in nativeBridge &&
+                Regex("configure_whisper_logging\\(\\);\\s*context = whisper_init_with_params").containsMatchIn(nativeBridge) &&
+                Regex("configure_whisper_logging\\(\\);\\s*return whisper_init_with_params").containsMatchIn(nativeBridge) &&
+                Regex("configure_whisper_logging\\(\\);\\s*context = whisper_init_from_file_with_params").containsMatchIn(nativeBridge),
+        ) {
+            "Release native logging must discard whisper.cpp diagnostics and internal model paths"
+        }
     }
 }
 
@@ -354,9 +413,118 @@ android {
     }
 }
 
+val releaseBundle = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
+val releaseProvenance = layout.buildDirectory.file("outputs/security/release-provenance.json")
+val whisperVerificationReport = layout.buildDirectory.file("outputs/security/whisper-source.properties")
+val whisperLockFile = rootProject.file("third_party/whisper.cpp.lock")
+val pinnedWhisperSource = rootProject.file("third_party/whisper.cpp").canonicalFile
+
+val verifyWhisperSource = tasks.register("verifyWhisperSource") {
+    group = "verification"
+    description = "Verifies the actual pinned whisper.cpp checkout, not only the lock-file label."
+    inputs.file(whisperLockFile)
+    outputs.file(whisperVerificationReport)
+    outputs.upToDateWhen { false }
+
+    doLast {
+        check(whisperLockFile.isFile) { "Pinned whisper.cpp lock is missing." }
+        check(File(pinnedWhisperSource, ".git").isDirectory) {
+            "Pinned whisper.cpp checkout is missing. Run scripts/setup_whisper.sh."
+        }
+        check(System.getenv("WHISPER_CPP_DIR").isNullOrBlank()) {
+            "Release verification does not allow an external WHISPER_CPP_DIR."
+        }
+
+        val lock = whisperLockFile.readLines()
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+            .associate { line ->
+                val separator = line.indexOf('=')
+                check(separator > 0) { "Invalid whisper.cpp lock entry." }
+                line.substring(0, separator) to line.substring(separator + 1)
+            }
+        val expectedRemote = lock["WHISPER_CPP_REMOTE"].orEmpty()
+        val expectedCommit = lock["WHISPER_CPP_COMMIT"].orEmpty()
+        val expectedVersion = lock["WHISPER_CPP_VERSION"].orEmpty()
+        check(expectedCommit.matches(Regex("[0-9a-f]{40}"))) { "Invalid pinned whisper.cpp commit." }
+        check(expectedVersion.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) {
+            "Invalid pinned whisper.cpp version."
+        }
+
+        val actualCommit = commandOutput(
+            "git", "-C", pinnedWhisperSource.absolutePath, "rev-parse", "HEAD",
+        )
+        val actualTree = commandOutput(
+            "git", "-C", pinnedWhisperSource.absolutePath, "rev-parse", "HEAD^{tree}",
+        )
+        val actualRemote = commandOutput(
+            "git", "-C", pinnedWhisperSource.absolutePath, "config", "--get", "remote.origin.url",
+        )
+        val workingTreeChanges = commandOutput(
+            "git", "-C", pinnedWhisperSource.absolutePath,
+            "status", "--porcelain", "--untracked-files=all",
+        )
+        val upstreamCmake = File(pinnedWhisperSource, "CMakeLists.txt")
+        check(upstreamCmake.isFile) { "Pinned whisper.cpp CMakeLists.txt is missing." }
+        val actualVersion = Regex("project\\(\"whisper\\.cpp\" VERSION ([0-9]+\\.[0-9]+\\.[0-9]+)\\)")
+            .find(upstreamCmake.readText())
+            ?.groupValues
+            ?.get(1)
+            .orEmpty()
+
+        check(actualCommit == expectedCommit) { "Pinned whisper.cpp commit does not match the lock." }
+        check(actualTree.matches(Regex("[0-9a-f]{40}"))) { "Pinned whisper.cpp tree is invalid." }
+        check(normalizedGitRemote(actualRemote) == normalizedGitRemote(expectedRemote)) {
+            "Pinned whisper.cpp remote does not match the lock."
+        }
+        check(workingTreeChanges.isBlank()) { "Pinned whisper.cpp checkout has local changes." }
+        check(actualVersion == expectedVersion) { "Pinned whisper.cpp version does not match the lock." }
+
+        val report = whisperVerificationReport.get().asFile
+        report.parentFile.mkdirs()
+        report.writeText(
+            "commit=$actualCommit\n" +
+                "tree=$actualTree\n" +
+                "version=$actualVersion\n",
+        )
+    }
+}
+
+val releaseQualityGate = tasks.register("releaseQualityGate") {
+    group = "verification"
+    description =
+        "Runs app/OAuth tests, lint, builds, release-surface, asset, and 16KB checks without external accounts, devices, or signing secrets."
+    dependsOn(
+        verifyWhisperSource,
+        verifyAssetProvenance,
+        "testDebugUnitTest",
+        ":codex-oauth-android:testDebugUnitTest",
+        "lintDebug",
+        "lintRelease",
+        "assembleDebug",
+        "assembleRelease",
+        verifyReleaseSurface,
+        verify16KbAlignment,
+    )
+}
+
+val prepareProductionRelease = tasks.register("prepareProductionRelease") {
+    group = "release"
+    description = "Removes only stale production AAB and provenance outputs before verification."
+    outputs.upToDateWhen { false }
+
+    doLast {
+        listOf(releaseBundle.get().asFile, releaseProvenance.get().asFile).forEach { output ->
+            if (output.exists()) {
+                check(output.delete()) { "Unable to remove stale production output: ${output.name}" }
+            }
+        }
+    }
+}
+
 val verifyProductionSigning = tasks.register("verifyProductionSigning") {
     group = "verification"
     description = "Fails closed unless every external production-signing input is configured."
+    dependsOn(prepareProductionRelease)
 
     doLast {
         check(productionSigningConfigured) {
@@ -368,25 +536,66 @@ val verifyProductionSigning = tasks.register("verifyProductionSigning") {
         check(android.buildTypes.getByName("release").signingConfig?.name == "productionRelease") {
             "Release variant is not connected to the production signing configuration."
         }
+        check(requireNotNull(releaseCertificateSha256).matches(Regex("[0-9a-f]{64}"))) {
+            "Production certificate SHA-256 is invalid. See docs/PRODUCTION_SIGNING.md."
+        }
     }
 }
 
-val releaseBundle = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
-val releaseProvenance = layout.buildDirectory.file("outputs/security/release-provenance.json")
+val productionEntryPointRequested = gradle.startParameter.taskNames.any { requestedTask ->
+    requestedTask.substringAfterLast(':') in setOf("productionReleaseBundle", "writeReleaseProvenance")
+}
+val productionBundleNeedsGate = productionEntryPointRequested || productionSigningConfigured
 
-// `bundleRelease` remains available for non-production quality checks. When it is reached
-// through productionReleaseBundle, run the fail-closed secret gate before any bundle work.
-tasks.configureEach {
-    if (name == "bundleRelease") {
+if (productionBundleNeedsGate) {
+    releaseQualityGate.configure {
+        dependsOn(prepareProductionRelease)
         mustRunAfter(verifyProductionSigning)
+    }
+}
+
+// Keep unsigned `bundleRelease` available for development. A production request or any build
+// with complete signing inputs hard-depends at the actual AAB packaging boundary so a failed
+// quality/signing gate cannot still create a bundle, including under `--continue`.
+tasks.configureEach {
+    if (name == "packageReleaseBundle" && productionBundleNeedsGate) {
+        dependsOn(releaseQualityGate, verifyProductionSigning)
+    }
+    if (name == "bundleRelease") {
+        mustRunAfter(releaseQualityGate, verifyProductionSigning)
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val taskPaths = allTasks.mapTo(linkedSetOf()) { it.path }
+    val hasProductionEntry =
+        ":app:productionReleaseBundle" in taskPaths || ":app:writeReleaseProvenance" in taskPaths
+    val hasSignedPackage = productionSigningConfigured && ":app:packageReleaseBundle" in taskPaths
+    if (hasProductionEntry || hasSignedPackage) {
+        check(gradle.startParameter.excludedTaskNames.isEmpty()) {
+            "Production release does not allow Gradle task exclusions (-x)."
+        }
+        check(hasProductionEntry) {
+            "Signed release bundles must use :app:productionReleaseBundle."
+        }
+        val requiredTasks = setOf(
+            ":app:verifyWhisperSource",
+            ":app:releaseQualityGate",
+            ":app:verifyProductionSigning",
+            ":app:writeReleaseProvenance",
+        )
+        check(requiredTasks.all(taskPaths::contains)) {
+            "Production release task graph is missing a required security gate."
+        }
     }
 }
 
 val writeReleaseProvenance = tasks.register("writeReleaseProvenance") {
     group = "release"
     description = "Verifies the signed production AAB and writes its non-secret SHA-256 provenance."
-    dependsOn(verifyProductionSigning, "bundleRelease")
+    dependsOn(releaseQualityGate, verifyProductionSigning, "bundleRelease")
     inputs.file(releaseBundle)
+    inputs.file(whisperVerificationReport)
     outputs.file(releaseProvenance)
 
     doLast {
@@ -398,6 +607,11 @@ val writeReleaseProvenance = tasks.register("writeReleaseProvenance") {
             commandLine(jarSigner.absolutePath, "-verify", "-certs", bundle.absolutePath)
         }.result.get()
         check(verification.exitValue == 0) { "Release AAB signature verification failed." }
+        val signerFingerprints = signedJarLeafCertificateFingerprints(bundle)
+        val expectedSigner = requireNotNull(releaseCertificateSha256)
+        check(signerFingerprints == setOf(expectedSigner)) {
+            "Release AAB signer certificate does not match the approved certificate."
+        }
 
         val digest = MessageDigest.getInstance("SHA-256")
         bundle.inputStream().buffered().use { input ->
@@ -412,6 +626,14 @@ val writeReleaseProvenance = tasks.register("writeReleaseProvenance") {
         val provenance = releaseProvenance.get().asFile
         provenance.parentFile.mkdirs()
         val sourceRevision = System.getenv("GITHUB_SHA")?.takeIf { it.isNotBlank() } ?: "local"
+        val whisperSource = Properties().apply {
+            whisperVerificationReport.get().asFile.inputStream().use { input -> load(input) }
+        }
+        val whisperCommit = whisperSource.getProperty("commit").orEmpty()
+        val whisperTree = whisperSource.getProperty("tree").orEmpty()
+        val whisperVersion = whisperSource.getProperty("version").orEmpty()
+        check(whisperCommit.matches(Regex("[0-9a-f]{40}"))) { "Verified whisper.cpp commit is unavailable." }
+        check(whisperTree.matches(Regex("[0-9a-f]{40}"))) { "Verified whisper.cpp tree is unavailable." }
         provenance.writeText(
             """
             {
@@ -420,6 +642,10 @@ val writeReleaseProvenance = tasks.register("writeReleaseProvenance") {
               "versionCode": ${android.defaultConfig.versionCode},
               "versionName": "${android.defaultConfig.versionName}",
               "sourceRevision": "$sourceRevision",
+              "whisperCommit": "$whisperCommit",
+              "whisperTree": "$whisperTree",
+              "whisperVersion": "$whisperVersion",
+              "signerCertificateSha256": "$expectedSigner",
               "createdAtUtc": "${Instant.now()}",
               "signatureVerified": true
             }
@@ -430,7 +656,7 @@ val writeReleaseProvenance = tasks.register("writeReleaseProvenance") {
 
 tasks.register("productionReleaseBundle") {
     group = "release"
-    description = "Builds, signature-verifies, and records provenance for the production AAB."
+    description = "Quality-gates, builds, signature-verifies, and records provenance for the production AAB."
     dependsOn(writeReleaseProvenance)
 }
 
@@ -462,17 +688,6 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
-
-    // ============================================================
-    // whisper.cpp 연동 - 두 가지 옵션 중 택일
-    // ============================================================
-
-    // 옵션 A: JitPack pre-built (가장 간편, 빌드 불필요)
-    // 출처: https://github.com/zufuliu/whisper.cpp-android 등 커뮤니티 포크
-    // implementation("com.github.zufer-ui.whispercpp-android:whisper:main-SNAPSHOT")
-
-    // 옵션 B: 로컬 AAR (직접 빌드한 경우 libs/ 폴더에 배치)
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))
 
     // 테스트
     testImplementation("junit:junit:4.13.2")

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.StatFs
+import com.stt.benchmark.BuildConfig
 import com.stt.benchmark.core.AppLog
 import androidx.core.app.NotificationCompat
 import com.stt.benchmark.R
@@ -18,6 +19,7 @@ import com.stt.benchmark.core.DeviceWorkRuntime
 import com.stt.benchmark.data.BenchmarkRecorder
 import com.stt.benchmark.data.CompletedResultTargetPolicy
 import com.stt.benchmark.data.CompletedResultTargetStore
+import com.stt.benchmark.data.ModelTrustPolicy
 import com.stt.benchmark.data.TerminalCheckpointPersistence
 import com.stt.benchmark.data.TranscriptionLifecyclePolicy
 import com.stt.benchmark.data.TranscriptionPlan
@@ -324,6 +326,9 @@ class TranscriptionService : Service() {
         recordingSequence: Int,
     ): TranscriptionSessionStore.Checkpoint {
         require(isManagedReadableFile(modelPath)) { "앱 내부 모델 파일을 찾을 수 없습니다" }
+        require(withContext(Dispatchers.IO) {
+            ModelTrustPolicy.isTrusted(File(modelPath), allowCustomModels = BuildConfig.DEBUG)
+        }) { "검증된 카탈로그 모델이 아닙니다" }
         require(isManagedReadableFile(audioPath)) { "앱 내부 오디오 파일을 찾을 수 없습니다" }
         ensureFreeSpace()
         val durationMs = withContext(Dispatchers.IO) { AudioDecoder.durationMs(audioPath) }
@@ -360,6 +365,9 @@ class TranscriptionService : Service() {
 
     private suspend fun runCheckpoint(initial: TranscriptionSessionStore.Checkpoint) {
         require(isManagedReadableFile(initial.modelPath)) { "모델 파일이 없어 재개할 수 없습니다" }
+        require(withContext(Dispatchers.IO) {
+            ModelTrustPolicy.isTrusted(File(initial.modelPath), allowCustomModels = BuildConfig.DEBUG)
+        }) { "검증된 모델이 아니어서 재개할 수 없습니다" }
         require(isManagedReadableFile(initial.audioPath)) { "오디오 파일이 없어 재개할 수 없습니다" }
         ensureFreeSpace()
         acquireWakeLock()

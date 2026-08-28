@@ -12,8 +12,27 @@
 #define UNUSED(x) (void)(x)
 #define TAG "JNI"
 
+#ifdef NDEBUG
+#define LOGI(...) ((void) 0)
+#define LOGW(...) ((void) 0)
+
+static void long_stt_discard_log(
+        enum ggml_log_level level, const char *text, void *user_data) {
+    UNUSED(level);
+    UNUSED(text);
+    UNUSED(user_data);
+}
+
+static void configure_whisper_logging(void) {
+    whisper_log_set(long_stt_discard_log, NULL);
+}
+#else
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,     TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,     TAG, __VA_ARGS__)
+
+static void configure_whisper_logging(void) {
+}
+#endif
 
 static inline int min(int a, int b) {
     return (a < b) ? a : b;
@@ -92,7 +111,8 @@ Java_com_whispercppdemo_whisper_WhisperLib_00024Companion_initContextFromInputSt
 
     loader.eof(loader.context);
 
-    context = whisper_init(&loader);
+    configure_whisper_logging();
+    context = whisper_init_with_params(&loader, whisper_context_default_params());
     return (jlong) context;
 }
 
@@ -128,6 +148,7 @@ static struct whisper_context *whisper_init_from_asset(
             .close = &asset_close
     };
 
+    configure_whisper_logging();
     return whisper_init_with_params(&loader, whisper_context_default_params());
 }
 
@@ -148,6 +169,7 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_initContext(
     UNUSED(thiz);
     struct whisper_context *context = NULL;
     const char *model_path_chars = (*env)->GetStringUTFChars(env, model_path_str, NULL);
+    configure_whisper_logging();
     context = whisper_init_from_file_with_params(model_path_chars, whisper_context_default_params());
     (*env)->ReleaseStringUTFChars(env, model_path_str, model_path_chars);
     return (jlong) context;

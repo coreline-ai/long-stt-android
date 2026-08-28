@@ -11,6 +11,7 @@ import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
+import java.security.MessageDigest
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -23,6 +24,7 @@ class GoogleDriveAuthorizationGateway(
     sealed interface Outcome {
         data class Granted internal constructor(
             internal val token: String,
+            internal val accountBindingId: String,
             internal val result: AuthorizationResult,
         ) : Outcome
 
@@ -81,14 +83,37 @@ class GoogleDriveAuthorizationGateway(
             ?: Outcome.Failure("AUTH_RESOLUTION_MISSING")
         if (!grantedScopes.contains(DRIVE_FILE_SCOPE.scopeUri)) return Outcome.Failure("DRIVE_SCOPE_DENIED")
         val token = accessToken.orEmpty()
-        return token.takeIf(String::isNotBlank)?.let { Outcome.Granted(it, this) }
-            ?: Outcome.Failure("ACCESS_TOKEN_MISSING")
+        if (token.isBlank()) return Outcome.Failure("ACCESS_TOKEN_MISSING")
+        val account = toGoogleSignInAccount()?.account ?: return Outcome.Failure("ACCOUNT_ID_MISSING")
+        return Outcome.Granted(
+            token,
+            DriveAccountBinding.fromAccount(account.name.orEmpty(), account.type.orEmpty()),
+            this,
+        )
     }
 
     companion object {
         const val DRIVE_FILE_SCOPE_URI = "https://www.googleapis.com/auth/drive.file"
         val DRIVE_FILE_SCOPE = Scope(DRIVE_FILE_SCOPE_URI)
     }
+}
+
+/** Persists only a one-way, app-local account binding; account names never enter app storage. */
+internal object DriveAccountBinding {
+    fun fromAccount(accountName: String, accountType: String): String {
+        require(accountName.isNotBlank() && accountType.isNotBlank()) { "Drive account identifier is missing" }
+        return MessageDigest.getInstance("SHA-256")
+            .digest(
+                "long-stt-drive-account\u0000${accountType.lowercase()}\u0000${accountName.trim().lowercase()}"
+                    .toByteArray(Charsets.UTF_8),
+            )
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    fun matches(expected: String, actual: String): Boolean =
+        expected.matches(DriveUploadSettings.ACCOUNT_BINDING_PATTERN) &&
+            actual.matches(DriveUploadSettings.ACCOUNT_BINDING_PATTERN) &&
+            MessageDigest.isEqual(expected.toByteArray(Charsets.US_ASCII), actual.toByteArray(Charsets.US_ASCII))
 }
 
 /**

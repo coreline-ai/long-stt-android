@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Chat
@@ -40,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -107,6 +109,31 @@ internal fun TranscriptChatScreen(
 ) {
     var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
     var selectedCitationUnitId by rememberSaveable { mutableStateOf("") }
+    val chatListState = rememberLazyListState()
+    val conversationTailVersion = buildString {
+        append(state.messages.size)
+        append(':')
+        append(state.messages.lastOrNull()?.timestampMs ?: -1L)
+        append(':')
+        append(state.currentAnswer.length)
+        append(':')
+        append(state.phase.name)
+    }
+    var lastPositionedTailVersion by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(conversationTailVersion) {
+        if (
+            (state.messages.isNotEmpty() || state.currentAnswer.isNotBlank()) &&
+            conversationTailVersion != lastPositionedTailVersion
+        ) {
+            // Wait until this state has produced its LazyColumn items, then reveal the newest
+            // answer. Persisting the version avoids overriding the user's restored position on
+            // rotation while still following a newly completed or streaming answer.
+            androidx.compose.runtime.withFrameNanos { }
+            val lastIndex = chatListState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) chatListState.scrollToItem(lastIndex)
+            lastPositionedTailVersion = conversationTailVersion
+        }
+    }
     val selectedCitation = state.citationCatalog.firstOrNull {
         it.unitId == selectedCitationUnitId &&
             document?.sections?.any { section -> section.key == it.sourceSectionKey } == true
@@ -126,6 +153,7 @@ internal fun TranscriptChatScreen(
             .fillMaxSize(),
     ) {
         LazyColumn(
+            state = chatListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -352,6 +380,7 @@ private fun ChatComposer(
     onNewConversation: () -> Unit,
     onDeleteConversation: () -> Unit,
 ) {
+    val stackRetryAction = shouldStackChatRetryAction(LocalDensity.current.fontScale) && state.canRetry
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -408,38 +437,70 @@ private fun ChatComposer(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onNewConversation, enabled = !state.phase.isRunning()) {
-                        Text("새 대화")
-                    }
-                    TextButton(
-                        onClick = onDeleteConversation,
-                        enabled = state.messages.isNotEmpty() && !state.phase.isRunning(),
-                    ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("대화 삭제")
-                    }
-                }
-                if (state.canRetry) {
-                    TextButton(
-                        onClick = onRetry,
-                        modifier = Modifier.semantics { contentDescription = "전사 채팅 재시도" },
-                    ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("재시도")
-                    }
-                }
-            }
+            ChatSecondaryActions(
+                state = state,
+                stackRetryAction = stackRetryAction,
+                onRetry = onRetry,
+                onNewConversation = onNewConversation,
+                onDeleteConversation = onDeleteConversation,
+            )
         }
     }
 }
+
+@Composable
+private fun ChatSecondaryActions(
+    state: TranscriptChatUiState,
+    stackRetryAction: Boolean,
+    onRetry: () -> Unit,
+    onNewConversation: () -> Unit,
+    onDeleteConversation: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onNewConversation, enabled = !state.phase.isRunning()) {
+                    Text("새 대화")
+                }
+                TextButton(
+                    onClick = onDeleteConversation,
+                    enabled = state.messages.isNotEmpty() && !state.phase.isRunning(),
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("대화 삭제")
+                }
+            }
+            if (state.canRetry && !stackRetryAction) {
+                ChatRetryAction(onRetry = onRetry)
+            }
+        }
+        if (stackRetryAction) {
+            ChatRetryAction(
+                onRetry = onRetry,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatRetryAction(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    TextButton(
+        onClick = onRetry,
+        modifier = modifier.semantics { contentDescription = "전사 채팅 재시도" },
+    ) {
+        Icon(Icons.Outlined.Refresh, contentDescription = null)
+        Spacer(Modifier.width(4.dp))
+        Text("재시도", maxLines = 1)
+    }
+}
+
+internal fun shouldStackChatRetryAction(fontScale: Float): Boolean = fontScale > 1.3f
 
 @Composable
 internal fun TranscriptChatConsentDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {

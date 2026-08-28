@@ -40,8 +40,11 @@ class DriveUploadStoreTest {
         val store = DriveUploadStore(context)
 
         assertNull(store.enqueueAutomatic(source, DriveArtifact.TRANSCRIPT, completedAtMs = 100L))
+        assertThrowsIllegalArgument {
+            store.setAutoUploadMode(DriveAutoUploadMode.TRANSCRIPT_AND_SUMMARY, nowMs = 150L)
+        }
 
-        store.markConnected()
+        store.markConnected(BINDING_A)
         store.setAutoUploadMode(DriveAutoUploadMode.TRANSCRIPT_AND_SUMMARY, nowMs = 200L)
         assertNull(store.enqueueAutomatic(source, DriveArtifact.TRANSCRIPT, completedAtMs = 199L))
 
@@ -50,6 +53,15 @@ class DriveUploadStoreTest {
         )
         assertEquals(DriveUploadStatus.QUEUED, job.status)
         assertEquals(setOf(DriveArtifact.TRANSCRIPT), job.requestedArtifacts)
+    }
+
+    private fun assertThrowsIllegalArgument(block: () -> Unit) {
+        try {
+            block()
+            throw AssertionError("Expected IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+            // Expected: automatic upload must not be enabled without a bound account.
+        }
     }
 
     @Test
@@ -82,7 +94,7 @@ class DriveUploadStoreTest {
     @Test
     fun disablingAutomaticUploadCancelsAutomaticArtifactButKeepsManualIntent() {
         val store = DriveUploadStore(context)
-        store.markConnected()
+        store.markConnected(BINDING_A)
         store.setAutoUploadMode(DriveAutoUploadMode.TRANSCRIPT_AND_SUMMARY, nowMs = 10L)
         val automatic = requireNotNull(
             store.enqueueAutomatic(source, DriveArtifact.TRANSCRIPT, completedAtMs = 10L, nowMs = 11L),
@@ -105,7 +117,7 @@ class DriveUploadStoreTest {
     @Test
     fun disconnectCancelsPendingJobsAndInvalidatesTheirConnectionGeneration() {
         val store = DriveUploadStore(context)
-        store.markConnected()
+        store.markConnected(BINDING_A)
         val first = store.enqueue(source, setOf(DriveArtifact.TRANSCRIPT), nowMs = 10L)
         val second = store.enqueue(
             TranscriptSourceRef(TranscriptSourceType.TRANSCRIPTION_SESSION, "stt_synthetic_drive_second"),
@@ -122,7 +134,7 @@ class DriveUploadStoreTest {
         assertTrue(disconnected.jobs.all { it.status == DriveUploadStatus.CANCELLED })
         assertNull(store.runnableJob(first.jobId))
 
-        store.markConnected()
+        store.markConnected(BINDING_A)
         val reconnected = store.enqueue(source, setOf(DriveArtifact.TRANSCRIPT), nowMs = 30L)
         assertNotEquals(first.jobId, reconnected.jobId)
         assertEquals(1L, reconnected.connectionGeneration)
@@ -145,9 +157,48 @@ class DriveUploadStoreTest {
         assertEquals(1, snapshot.jobs.size)
         assertEquals(source, snapshot.jobs.single().source)
         assertNotNull(snapshot.latestFor(source))
-        listOf("transcriptText", "audioPath", "modelPath", "accessToken", "refreshToken", "account", "oauth").forEach { forbidden ->
+        listOf("transcriptText", "audioPath", "modelPath", "accessToken", "refreshToken", "@", "oauth").forEach { forbidden ->
             assertFalse(state.contains(forbidden, ignoreCase = true))
         }
+        assertTrue(state.contains("accountBindingId"))
         assertTrue(state.contains("driveFileIds"))
+    }
+
+    @Test
+    fun legacyConnectedStateWithoutAccountBindingRequiresReconnect() {
+        val stateFile = File(context.filesDir, "drive_uploads/state.json").apply {
+            parentFile?.mkdirs()
+            writeText(
+                """{"version":2,"settings":{"connected":true,"autoUploadMode":"OFF","autoEnabledAtMs":0,"connectionGeneration":0},"jobs":[]}""",
+            )
+        }
+
+        val snapshot = DriveUploadStore(context).snapshot()
+
+        assertTrue(stateFile.isFile)
+        assertTrue(snapshot.settings.connected)
+        assertFalse(snapshot.settings.isReady)
+        assertTrue(snapshot.needsReauthorization())
+    }
+
+    @Test
+    fun removingSourceDropsOnlyItsJobsAndReturnsWorkToCancel() {
+        val store = DriveUploadStore(context)
+        val target = store.enqueue(source, setOf(DriveArtifact.TRANSCRIPT), nowMs = 10L)
+        val otherSource = TranscriptSourceRef(
+            TranscriptSourceType.TRANSCRIPTION_SESSION,
+            "stt_synthetic_drive_preserved",
+        )
+        val preserved = store.enqueue(otherSource, setOf(DriveArtifact.SUMMARY), nowMs = 11L)
+
+        val cancellation = store.removeSource(source)
+
+        assertEquals(setOf(target.jobId), cancellation.cancelJobIds)
+        assertNull(store.find(target.jobId))
+        assertNotNull(store.find(preserved.jobId))
+    }
+
+    private companion object {
+        val BINDING_A = "a".repeat(64)
     }
 }

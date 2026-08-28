@@ -72,7 +72,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setAutoUploadMode(mode: DriveAutoUploadMode) {
         val settings = store.snapshot().settings
-        if (!settings.connected) {
+        if (!settings.isReady) {
             refresh("자동 업로드를 사용하려면 먼저 Google Drive를 연결하세요.")
             return
         }
@@ -87,7 +87,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun enqueueManual(source: TranscriptSourceRef, artifacts: Set<DriveArtifact>) {
-        if (!store.snapshot().settings.connected) {
+        if (!store.snapshot().settings.isReady) {
             refresh("Google Drive를 연결한 뒤 업로드할 수 있습니다.")
             return
         }
@@ -97,7 +97,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun retry(jobId: String) {
-        if (!store.snapshot().settings.connected) {
+        if (!store.snapshot().settings.isReady) {
             refresh("Google Drive를 다시 연결한 뒤 재시도하세요.")
             return
         }
@@ -116,7 +116,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
         when (outcome) {
             is GoogleDriveAuthorizationGateway.Outcome.Granted -> when (action) {
                 PendingAction.CONNECT -> {
-                    store.markConnected()
+                    store.markConnected(outcome.accountBindingId)
                     refresh("Google Drive가 연결되었습니다. 자동 업로드는 꺼져 있습니다.")
                 }
 
@@ -152,7 +152,7 @@ class GoogleDriveViewModel(application: Application) : AndroidViewModel(applicat
     private fun render(snapshot: DriveUploadSnapshot, message: String = DEFAULT_MESSAGE): GoogleDriveUiState {
         val phase = when {
             snapshot.needsReauthorization() -> DriveConnectionPhase.REAUTH_REQUIRED
-            snapshot.settings.connected -> DriveConnectionPhase.CONNECTED
+            snapshot.settings.isReady -> DriveConnectionPhase.CONNECTED
             else -> DriveConnectionPhase.DISCONNECTED
         }
         return GoogleDriveUiState(

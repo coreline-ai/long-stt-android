@@ -33,11 +33,25 @@ enum class DriveUploadStatus {
 
 data class DriveUploadSettings(
     val connected: Boolean = false,
+    /** Google account identity의 일방향 SHA-256 binding. 이메일·token은 저장하지 않는다. */
+    val accountBindingId: String = "",
     val autoUploadMode: DriveAutoUploadMode = DriveAutoUploadMode.OFF,
     val autoEnabledAtMs: Long = 0L,
     /** 연결 해제 뒤 이전 Worker가 전송을 재개하지 못하게 하는 로컬 세대값. */
     val connectionGeneration: Long = 0L,
-)
+) {
+    init {
+        require(accountBindingId.isBlank() || accountBindingId.matches(ACCOUNT_BINDING_PATTERN)) {
+            "invalid Drive account binding"
+        }
+    }
+
+    val isReady: Boolean get() = connected && accountBindingId.matches(ACCOUNT_BINDING_PATTERN)
+
+    companion object {
+        internal val ACCOUNT_BINDING_PATTERN = Regex("[0-9a-f]{64}")
+    }
+}
 
 data class DriveUploadJob(
     val jobId: String,
@@ -104,7 +118,8 @@ data class DriveUploadSnapshot(
         .filter { it.source == source }
         .maxByOrNull(DriveUploadJob::updatedAtMs)
 
-    fun needsReauthorization(): Boolean = jobs.any { it.status == DriveUploadStatus.AUTH_REQUIRED }
+    fun needsReauthorization(): Boolean =
+        (settings.connected && !settings.isReady) || jobs.any { it.status == DriveUploadStatus.AUTH_REQUIRED }
 }
 
 internal fun DriveArtifact.fileName(): String = when (this) {

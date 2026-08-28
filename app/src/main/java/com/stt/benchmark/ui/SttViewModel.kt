@@ -7,15 +7,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import com.stt.benchmark.BuildConfig
 import com.stt.benchmark.core.AppLog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stt.benchmark.data.BenchmarkRecorder
 import com.stt.benchmark.data.AudioImportFileWriter
+import com.stt.benchmark.data.AudioImportPolicy
 import com.stt.benchmark.data.CompletedResultTargetStore
 import com.stt.benchmark.data.MediaLibraryStore
 import com.stt.benchmark.data.ModelDownloader
+import com.stt.benchmark.data.ModelTrustPolicy
 import com.stt.benchmark.data.RecordingTranscriptionGroupStore
 import com.stt.benchmark.data.TranscriptionSessionStore
 import com.stt.benchmark.data.TranscriptSourceRef
@@ -24,7 +27,10 @@ import com.stt.benchmark.chat.TranscriptChatIndexStore
 import com.stt.benchmark.chat.TranscriptChatSessionStore
 import com.stt.benchmark.chat.TranscriptPreciseSearchStore
 import com.stt.benchmark.recording.RecordingTranscriptionCoordinator
+import com.stt.benchmark.drive.DriveUploadScheduler
 import com.stt.benchmark.service.TranscriptionService
+import com.stt.benchmark.summary.SummaryRequestPolicy
+import com.stt.benchmark.summary.SummarySessionStore
 import com.stt.benchmark.whisper.AudioDecoder
 import com.stt.benchmark.whisper.TranscriptionResult
 import kotlinx.coroutines.CancellationException
@@ -55,6 +61,8 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
     private val transcriptChatIndexStore = TranscriptChatIndexStore(app)
     private val transcriptChatSessionStore = TranscriptChatSessionStore(app)
     private val transcriptPreciseSearchStore = TranscriptPreciseSearchStore(app)
+    private val summarySessionStore = SummarySessionStore(app)
+    private val driveUploadScheduler by lazy { DriveUploadScheduler(app) }
 
     /** 사용 가능한 모델 목록 */
     val availableModels: List<ModelDownloader.ModelInfo> get() = ModelDownloader.MODELS
@@ -578,9 +586,8 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
             }
             val verification = withContext(Dispatchers.IO) {
                 val file = File(path)
-                val catalogModel = ModelDownloader.MODELS.firstOrNull { it.fileName == file.name }
                 val readable = isManagedReadableFile(path) && file.extension.equals("bin", ignoreCase = true)
-                readable && (catalogModel == null || catalogModel.isVerified(file))
+                readable && ModelTrustPolicy.isTrusted(file, allowCustomModels = BuildConfig.DEBUG)
             }
             val ok = verification
             if (ok) {
@@ -672,9 +679,10 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
             val app = getApplication<Application>()
             val resolver = app.contentResolver
             val sourceName = queryFileName(uri, resolver)
-            val extension = sourceName.substringAfterLast('.', "").lowercase()
-                .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "audio"
-            val destFile = File(app.filesDir, "audio_${UUID.randomUUID()}.$extension")
+            val extension = AudioImportPolicy.safeExtension(sourceName)
+                ?: throw IllegalArgumentException("unsupported audio extension")
+            val importDirectory = File(app.filesDir, "imported_audio").apply { mkdirs() }
+            val destFile = File(importDirectory, "audio_${UUID.randomUUID()}.$extension")
             val pendingFile = File(app.filesDir, ".${destFile.name}.part")
             resolver.openInputStream(uri)?.use { input ->
                 AudioImportFileWriter.copy(input, pendingFile, destFile)
@@ -851,7 +859,7 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** checkpoint JSON과 함께 보관된 전사 결과만 삭제한다. 원본 오디오는 유지한다. */
+    /** 전사 결과와 모든 파생 데이터를 삭제한다. 원본 오디오는 유지한다. */
     fun deleteTranscriptionResult(sessionId: String) {
         viewModelScope.launch {
             val checkpoint = withContext(Dispatchers.IO) { sessionStore.load(sessionId) }
@@ -864,8 +872,10 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val sessionResult = checkpoint.toResult()
+            val source = TranscriptSourceRef(TranscriptSourceType.TRANSCRIPTION_SESSION, sessionId)
             val deleted = withContext(Dispatchers.IO) {
-                val checkpointDeleted = sessionStore.delete(sessionId)
+                val derivedDeleted = deleteDerivedData(source)
+                val checkpointDeleted = derivedDeleted && sessionStore.delete(sessionId)
                 if (checkpointDeleted && checkpoint.status == TranscriptionSessionStore.Status.COMPLETED) {
                     recorder.deleteMatchingResult(
                         sessionId = checkpoint.sessionId,
@@ -880,11 +890,6 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
             if (!deleted) {
                 _uiState.update { it.copy(errorMessage = "전사 결과를 삭제하지 못했습니다") }
                 return@launch
-            }
-            withContext(Dispatchers.IO) {
-                deleteTranscriptChatData(
-                    TranscriptSourceRef(TranscriptSourceType.TRANSCRIPTION_SESSION, sessionId),
-                )
             }
             val removedCompletedTarget = CompletedResultTargetStore.Target.create(
                 CompletedResultTargetStore.Type.TRANSCRIPTION_SESSION,
@@ -906,7 +911,7 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 부모 그룹과 child 전사 결과만 삭제한다. 직접 녹음 원본/MediaLibrary 항목은 유지한다. */
+    /** 부모 그룹·child 전사·파생 데이터를 삭제한다. 직접 녹음 원본은 유지한다. */
     fun deleteRecordingGroupResult(groupId: String) {
         viewModelScope.launch {
             val group = withContext(Dispatchers.IO) { recordingGroupStore.load(groupId) }
@@ -919,18 +924,21 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val deleted = withContext(Dispatchers.IO) {
-                group.children.mapNotNull { child -> child.sttSessionId.takeIf { it.isNotBlank() } }
-                    .mapNotNull(sessionStore::load)
-                    .all { checkpoint -> deleteSessionArtifacts(checkpoint) } && recordingGroupStore.delete(groupId)
+                val childSessionIds = group.children
+                    .mapNotNull { child -> child.sttSessionId.takeIf { it.isNotBlank() } }
+                    .distinct()
+                val checkpoints = childSessionIds.mapNotNull(sessionStore::load)
+                val sources = childSessionIds.map { sessionId ->
+                    TranscriptSourceRef(TranscriptSourceType.TRANSCRIPTION_SESSION, sessionId)
+                } + TranscriptSourceRef(TranscriptSourceType.RECORDING_GROUP, groupId)
+                // map은 모든 정리를 끝까지 실행한다. 한 항목 실패가 뒤 child 정리를 건너뛰지 않는다.
+                val derivedDeleted = sources.map(::deleteDerivedData).all { it }
+                val checkpointsDeleted = checkpoints.map(::deleteSessionArtifacts).all { it }
+                derivedDeleted && checkpointsDeleted && recordingGroupStore.delete(groupId)
             }
             if (!deleted) {
                 _uiState.update { it.copy(errorMessage = "그룹 전사 결과를 모두 삭제하지 못했습니다") }
                 return@launch
-            }
-            withContext(Dispatchers.IO) {
-                deleteTranscriptChatData(
-                    TranscriptSourceRef(TranscriptSourceType.RECORDING_GROUP, groupId),
-                )
             }
             val removedCompletedTarget = CompletedResultTargetStore.Target.create(
                 CompletedResultTargetStore.Type.RECORDING_GROUP,
@@ -966,11 +974,23 @@ class SttViewModel(app: Application) : AndroidViewModel(app) {
         return deleted
     }
 
-    /** 채팅 파생 데이터만 정리하며 전사 원본·요약 저장소에는 손대지 않는다. */
-    private fun deleteTranscriptChatData(source: TranscriptSourceRef) {
-        transcriptChatIndexStore.delete(source)
-        transcriptChatSessionStore.delete(source)
-        transcriptPreciseSearchStore.delete(source)
+    /** 결과 source의 로컬 파생 데이터와 아직 실행 가능한 Drive work를 함께 폐기한다. */
+    private fun deleteDerivedData(source: TranscriptSourceRef): Boolean {
+        val summarySource = SummaryRequestPolicy.Source(
+            type = when (source.type) {
+                TranscriptSourceType.TRANSCRIPTION_SESSION -> SummarySessionStore.SourceType.TRANSCRIPTION_SESSION
+                TranscriptSourceType.RECORDING_GROUP -> SummarySessionStore.SourceType.RECORDING_GROUP
+            },
+            id = source.id,
+        )
+        val summaryDeleted = summarySessionStore.delete(summarySource)
+        val chatDeleted = listOf(
+            transcriptChatIndexStore.delete(source),
+            transcriptChatSessionStore.delete(source),
+            transcriptPreciseSearchStore.delete(source),
+        ).all { it }
+        val driveDeleted = driveUploadScheduler.removeSource(source)
+        return summaryDeleted && chatDeleted && driveDeleted
     }
 
     /** 보관함 항목만 제거한다. 파일과 기존 전사 결과는 보존한다. */

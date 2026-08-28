@@ -75,4 +75,19 @@ class DriveExportFileFactoryTest {
         assertEquals(1, factory.cleanupExpired(nowMs = DriveExportFileFactory.CACHE_RETENTION_MS + 1L))
         assertFalse(file.exists())
     }
+
+    @Test
+    fun deletingJobsStaysInsideDriveExportCache() {
+        val factory = DriveExportFileFactory(cacheRoot)
+        val target = factory.createSummary(job, "삭제 대상").file
+        val otherJob = job.copy(jobId = "drive_synthetic_preserved", exportId = "export_synthetic_preserved")
+        val preserved = factory.createSummary(otherJob, "보존 대상").file
+        val outside = File(cacheRoot, "outside.txt").apply { writeText("keep") }
+
+        assertTrue(factory.deleteJobs(setOf(job.jobId)))
+        assertFalse(target.exists())
+        assertTrue(preserved.exists())
+        assertTrue(outside.exists())
+        assertFalse(factory.deleteJobs(setOf("../outside")))
+    }
 }

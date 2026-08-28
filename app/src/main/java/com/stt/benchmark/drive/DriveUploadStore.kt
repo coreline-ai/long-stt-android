@@ -44,7 +44,7 @@ class DriveUploadStore(context: Context) {
         val current = read()
         val settings = current.settings
         if (
-            !settings.connected ||
+            !settings.isReady ||
             !settings.autoUploadMode.accepts(artifact) ||
             completedAtMs < settings.autoEnabledAtMs
         ) {
@@ -53,27 +53,20 @@ class DriveUploadStore(context: Context) {
         enqueueLocked(current, source, setOf(artifact), UploadIntent.AUTOMATIC, nowMs)
     }
 
-    fun updateSettings(
-        connected: Boolean = snapshot().settings.connected,
-        autoUploadMode: DriveAutoUploadMode = snapshot().settings.autoUploadMode,
-        autoEnabledAtMs: Long = snapshot().settings.autoEnabledAtMs,
-    ) = synchronized(LOCK) {
+    /** 연결 해제만 세대를 증가시킨다. 재연결은 새 세대에서 새 작업만 실행한다. */
+    fun markConnected(accountBindingId: String) = synchronized(LOCK) {
+        require(accountBindingId.matches(DriveUploadSettings.ACCOUNT_BINDING_PATTERN)) {
+            "invalid Drive account binding"
+        }
         val current = read()
         write(
             current.copy(
                 settings = current.settings.copy(
-                    connected = connected,
-                    autoUploadMode = autoUploadMode,
-                    autoEnabledAtMs = autoEnabledAtMs,
+                    connected = true,
+                    accountBindingId = accountBindingId,
                 ),
             ),
         )
-    }
-
-    /** 연결 해제만 세대를 증가시킨다. 재연결은 새 세대에서 새 작업만 실행한다. */
-    fun markConnected() = synchronized(LOCK) {
-        val current = read()
-        write(current.copy(settings = current.settings.copy(connected = true)))
     }
 
     /**
@@ -85,6 +78,9 @@ class DriveUploadStore(context: Context) {
         nowMs: Long = System.currentTimeMillis(),
     ): DriveWorkCancellation = synchronized(LOCK) {
         val current = read()
+        require(mode == DriveAutoUploadMode.OFF || current.settings.isReady) {
+            "Drive reauthorization is required"
+        }
         val settings = current.settings.copy(
             autoUploadMode = mode,
             autoEnabledAtMs = if (mode == DriveAutoUploadMode.OFF) 0L else nowMs,
@@ -262,6 +258,15 @@ class DriveUploadStore(context: Context) {
 
     fun find(jobId: String): DriveUploadJob? = snapshot().jobs.firstOrNull { it.jobId == jobId }
 
+    /** Source 삭제 시 stale Worker가 외부 전송을 재개하지 못하게 state에서 먼저 제거한다. */
+    fun removeSource(source: TranscriptSourceRef): DriveWorkCancellation = synchronized(LOCK) {
+        val current = read()
+        val removed = current.jobs.filter { it.source == source }
+        if (removed.isEmpty()) return DriveWorkCancellation()
+        write(current.copy(jobs = current.jobs.filterNot { it.source == source }))
+        DriveWorkCancellation(cancelJobIds = removed.mapTo(linkedSetOf(), DriveUploadJob::jobId))
+    }
+
     private fun enqueueLocked(
         current: DriveUploadSnapshot,
         source: TranscriptSourceRef,
@@ -343,7 +348,7 @@ class DriveUploadStore(context: Context) {
             job.status != DriveUploadStatus.CANCELLED
 
     private fun DriveUploadSnapshot.isRunnable(job: DriveUploadJob): Boolean =
-        settings.connected && isCurrent(job) &&
+        settings.isReady && isCurrent(job) &&
             job.hasPendingArtifact &&
             job.status !in TERMINAL_OR_AUTH_STATUSES
 
@@ -355,6 +360,7 @@ class DriveUploadStore(context: Context) {
                 val settingsJson = json.optJSONObject("settings") ?: JSONObject()
                 val settings = DriveUploadSettings(
                     connected = settingsJson.optBoolean("connected", false),
+                    accountBindingId = settingsJson.optString("accountBindingId"),
                     autoUploadMode = settingsJson.optString("autoUploadMode")
                         .let { name -> DriveAutoUploadMode.entries.firstOrNull { it.name == name } }
                         ?: DriveAutoUploadMode.OFF,
@@ -388,6 +394,7 @@ class DriveUploadStore(context: Context) {
         put("version", SCHEMA_VERSION)
         put("settings", JSONObject().apply {
             put("connected", snapshot.settings.connected)
+            put("accountBindingId", snapshot.settings.accountBindingId)
             put("autoUploadMode", snapshot.settings.autoUploadMode.name)
             put("autoEnabledAtMs", snapshot.settings.autoEnabledAtMs)
             put("connectionGeneration", snapshot.settings.connectionGeneration)
@@ -477,7 +484,7 @@ class DriveUploadStore(context: Context) {
     private enum class UploadIntent { MANUAL, AUTOMATIC }
 
     private companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
         val LOCK = Any()
         val ACTIVE_STATUSES = setOf(
             DriveUploadStatus.QUEUED,

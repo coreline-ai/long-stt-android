@@ -36,7 +36,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,8 +95,14 @@ internal fun FullTranscriptDialog(
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
     )
     val evidenceIndex = sections.indexOfFirst { it.key == initialSectionKey }.coerceAtLeast(0)
+    var navigatorIndex by rememberSaveable(initialSectionKey, sections.size) {
+        mutableIntStateOf(evidenceIndex)
+    }
     LaunchedEffect(initialSectionKey, sections) {
-        if (sections.isNotEmpty()) listState.scrollToItem(evidenceIndex)
+        if (sections.isNotEmpty()) {
+            navigatorIndex = evidenceIndex
+            listState.scrollToItem(evidenceIndex)
+        }
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -120,16 +130,18 @@ internal fun FullTranscriptDialog(
                 )
                 if (mode == TranscriptViewerMode.CHAT_CITATION && sections.isNotEmpty()) {
                     CitationContextNavigator(
-                        evidenceIndex = evidenceIndex,
+                        currentIndex = navigatorIndex,
                         totalSections = sections.size,
                         onPrevious = {
+                            navigatorIndex = (navigatorIndex - 1).coerceAtLeast(0)
                             scope.launch {
-                                listState.animateScrollToItem((evidenceIndex - 1).coerceAtLeast(0))
+                                listState.animateScrollToItem(navigatorIndex)
                             }
                         },
                         onNext = {
+                            navigatorIndex = (navigatorIndex + 1).coerceAtMost(sections.lastIndex)
                             scope.launch {
-                                listState.animateScrollToItem((evidenceIndex + 1).coerceAtMost(sections.lastIndex))
+                                listState.animateScrollToItem(navigatorIndex)
                             }
                         },
                     )
@@ -261,7 +273,7 @@ private fun ViewerHeader(
 
 @Composable
 private fun CitationContextNavigator(
-    evidenceIndex: Int,
+    currentIndex: Int,
     totalSections: Int,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -275,7 +287,7 @@ private fun CitationContextNavigator(
     ) {
         TextButton(
             onClick = onPrevious,
-            enabled = evidenceIndex > 0,
+            enabled = currentIndex > 0,
             modifier = Modifier.weight(1f),
         ) { Text("이전 구간") }
         Surface(
@@ -284,7 +296,7 @@ private fun CitationContextNavigator(
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
             Text(
-                "근거 ${evidenceIndex + 1}/$totalSections",
+                "현재 구간 ${currentIndex + 1}/$totalSections",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -292,7 +304,7 @@ private fun CitationContextNavigator(
         }
         TextButton(
             onClick = onNext,
-            enabled = evidenceIndex < totalSections - 1,
+            enabled = currentIndex < totalSections - 1,
             modifier = Modifier.weight(1f),
         ) { Text("다음 구간") }
     }

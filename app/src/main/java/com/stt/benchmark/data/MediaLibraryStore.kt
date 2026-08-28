@@ -2,6 +2,7 @@ package com.stt.benchmark.data
 
 import android.content.Context
 import android.util.AtomicFile
+import com.stt.benchmark.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -66,7 +67,7 @@ class MediaLibraryStore(private val context: Context) {
             .orEmpty()
             .filter { file ->
                 file.isFile && !file.name.startsWith('.') &&
-                    file.extension.lowercase() in AUDIO_EXTENSIONS &&
+                    AudioImportPolicy.isSupportedFileName(file.name) &&
                     file.absolutePath !in index.hiddenAudioPaths &&
                     knownPaths.add(file.absolutePath)
             }
@@ -220,11 +221,18 @@ class MediaLibraryStore(private val context: Context) {
 
     @Synchronized
     fun listInstalledModels(): List<ModelEntry> = synchronized(mediaLibraryIndexLock) {
+        val indexedAudioPaths = loadIndex().audios.mapNotNullTo(mutableSetOf()) { entry ->
+            runCatching { File(entry.path).canonicalPath }.getOrNull()
+        }
         val files = buildList {
-            modelsDir.listFiles()?.filterTo(this) { it.isFile && it.extension.equals("bin", true) }
+            modelsDir.listFiles()?.filterTo(this) {
+                ModelTrustPolicy.isSelectableName(it, allowCustomModels = BuildConfig.DEBUG)
+            }
             // 이전 버전이 filesDir 루트에 저장한 모델도 계속 사용할 수 있어야 한다.
             rootDir.listFiles()?.filterTo(this) {
-                it.isFile && it.extension.equals("bin", true) && !it.name.startsWith('.')
+                !it.name.startsWith('.') &&
+                    runCatching { it.canonicalPath }.getOrNull() !in indexedAudioPaths &&
+                    ModelTrustPolicy.isSelectableName(it, allowCustomModels = BuildConfig.DEBUG)
             }
         }.distinctBy { it.canonicalPath }
 
@@ -244,6 +252,7 @@ class MediaLibraryStore(private val context: Context) {
         if (!isManagedFile(file) || !file.extension.equals("bin", true)) {
             false
         } else if (!file.exists() || file.delete()) {
+            ModelTrustPolicy.invalidate(file)
             val index = loadIndex()
             if (index.selectedModelPath == path) saveIndex(index.copy(selectedModelPath = ""))
             true
@@ -336,6 +345,5 @@ class MediaLibraryStore(private val context: Context) {
     private companion object {
         const val INDEX_FILENAME = "media_library.json"
         const val MODELS_DIR = "models"
-        val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "mp4", "ogg", "flac")
     }
 }

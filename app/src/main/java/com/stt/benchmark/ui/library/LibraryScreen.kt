@@ -464,12 +464,17 @@ fun LibraryRoute(
         AlertDialog(
             onDismissRequest = routeViewModel::dismissGroupDeletion,
             title = { Text("그룹 전사 결과를 삭제할까요?") },
-            text = { Text("부모 그룹과 ${group.children.size}개 child 전사 결과만 삭제합니다. 녹음 원본 파일은 유지됩니다.") },
+            text = {
+                Text(
+                    "부모 그룹과 ${group.children.size}개 child 전사, 저장된 요약·AI 대화·검색 데이터와 " +
+                        "대기 중인 Drive 업로드를 삭제합니다. 녹음 원본 파일은 유지됩니다.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteRecordingGroupResult(group.groupId)
                     routeViewModel.dismissGroupDeletion()
-                }) { Text("결과만 삭제", color = MaterialTheme.colorScheme.error) }
+                }) { Text("결과와 파생 데이터 삭제", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = routeViewModel::dismissGroupDeletion) { Text("취소") } },
         )
@@ -620,7 +625,12 @@ fun LibraryRoute(
         AlertDialog(
             onDismissRequest = routeViewModel::dismissSessionDeletion,
             title = { Text("전사 결과를 삭제할까요?") },
-            text = { Text("오디오 원본은 유지하고 이 전사 결과와 성능 기록만 삭제합니다.") },
+            text = {
+                Text(
+                    "오디오 원본은 유지하고 이 전사 결과, 성능 기록, 저장된 요약·AI 대화·검색 데이터와 " +
+                        "대기 중인 Drive 업로드를 삭제합니다.",
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {

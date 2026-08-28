@@ -14,7 +14,7 @@
 | NDK | `28.2.13676358` |
 | CMake | `3.22.1` |
 | Android SDK | compile/target 36, min 26 |
-| AGP / Gradle | `8.10.1` / `8.11.1` |
+| AGP / Gradle | `8.10.1` / `8.14.5` |
 
 이 commit은 현재 fresh-clone·Release·16KB 검증의 고정 빌드 기준선이다. 2026-08-07 이전 `/tmp/whisper.cpp` 기반 APK와는 바이너리 hash가 다르므로 그 과거 APK와 동일한 artifact라고 주장하지 않는다. 현재 기능·사용자/실장비 검증 상태는 [`VERIFICATION_COMPLETION_20260814.md`](VERIFICATION_COMPLETION_20260814.md)를 따른다.
 
@@ -48,13 +48,14 @@ cd long-stt-android
 - `third_party/whisper.cpp.lock`: remote, 40자리 commit, upstream version
 - `scripts/setup_whisper.sh`: exact commit checkout 및 tracked-source 변경 검사
 
-소스가 없거나 commit이 다르면 CMake configure 단계에서 즉시 실패한다. 임의의 다른 소스를 사용하려면 빌드 명령에서 `-DWHISPER_CPP_DIR=/absolute/path`를 명시할 수 있지만 release provenance로 인정하지 않는다.
+소스가 없거나 commit이 다르면 CMake configure 단계에서 즉시 실패한다. `:app:verifyWhisperSource`는 lock과 실제 checkout의 HEAD·tree·remote·upstream version·추적/미추적 변경 없음을 함께 검사한다. production에서는 외부 `WHISPER_CPP_DIR`과 `-x` gate 제외를 허용하지 않으며 검증된 commit/tree/version을 release provenance에 기록한다.
 
 ## 빌드
 
 ```bash
 ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ./gradlew :app:assembleRelease :app:bundleRelease :app:verify16KbAlignment
+./gradlew :app:releaseQualityGate
 ```
 
 산출물:
@@ -115,7 +116,7 @@ local patch가 필요하면 patch 파일과 적용 이유를 저장소에 포함
 | Java home 오류 | 존재하지 않는 `JAVA_HOME` | Android Studio JBR 또는 JDK 17 설정 |
 | SDK 위치 오류 | `ANDROID_HOME`/`local.properties` 없음 | Android SDK 경로 설정 |
 | `UnsatisfiedLinkError` | native build/packaging 실패 | APK의 `lib/arm64-v8a`와 CMake 로그 확인 |
-| 16KB 실패 | linker/packaging 정렬 누락 | NDK r28, AGP 8.10.1, Gradle 8.11.1, CMake linker flag 확인 |
+| 16KB 실패 | linker/packaging 정렬 누락 | NDK r28, AGP 8.10.1, Gradle 8.14.5, CMake linker flag 확인 |
 
 ## Provenance 주의
 

@@ -31,7 +31,7 @@
   <img src="https://img.shields.io/badge/whisper.cpp-locked-111111?style=flat-square&logo=cplusplus&logoColor=white" alt="whisper.cpp commit 고정" />
 </p>
 <p>
-  <img src="https://img.shields.io/badge/Tests-319_passing-2E7D32?style=flat-square&logo=junit5&logoColor=white" alt="테스트 319개 통과" />
+  <img src="https://img.shields.io/badge/Tests-330_passing-2E7D32?style=flat-square&logo=junit5&logoColor=white" alt="테스트 330개 통과" />
   <img src="https://img.shields.io/badge/Samsung-Android_16_verified-1428A0?style=flat-square&logo=samsung&logoColor=white" alt="Samsung Android 16 검증" />
   <img src="https://img.shields.io/badge/ELF%2FAPK-16KB_ready-C07148?style=flat-square&logo=androidstudio&logoColor=white" alt="16KB page size 준비" />
   <img src="https://img.shields.io/badge/Release_source-verified-C07148?style=flat-square&logo=androidstudio&logoColor=white" alt="릴리스 소스 검증 완료" />
@@ -42,7 +42,7 @@
 </div>
 
 > [!NOTE]
-> **2026-08-26 소스 기준선:** API 36, 모델 무결성, OAuth state-first·브라우저 task 격리, production signing pipeline와 개인 Google Drive 직접 업로드 코드를 자동 검증했습니다. Samsung SM-S931N / Android 16에서 외부 인증 Activity 고아 task 복구, 프로세스 재생성 뒤 첫 전사 탭, 네 탭·빠른 전환·홈 복귀를 데이터 보존 설치로 확인했습니다. 전사와 녹음은 기기 안에서 처리하며, 외부 요약·전사 채팅·공유·TXT 저장·Google Drive 업로드는 사용자가 명시적으로 선택하거나 켠 자동 업로드에만 앱 경계를 넘습니다. 실제 Drive 계정 승인은 별도 실기기 확인이 필요합니다.
+> **2026-08-28 소스 기준선:** API 36, 모델 무결성, OAuth state-first·브라우저 task 격리, 개인 Google Drive 직접 업로드와 production signing pipeline를 자동 검증했습니다. 프로덕션 AAB는 실제 `whisper.cpp` HEAD·remote·clean tree·version, dependency SHA-256, 전체 quality gate, 승인된 서명 인증서 지문까지 모두 일치해야 생성됩니다. `-x` 우회와 다른 signer는 실패하며 Release native 진단 로그는 차단됩니다. Samsung SM-S931N / Android 16에서 외부 인증 Activity 고아 task 복구, 프로세스 재생성 뒤 첫 전사 탭, 네 탭·빠른 전환·홈 복귀를 데이터 보존 설치로 확인했습니다. 전사와 녹음은 기기 안에서 처리하며, 외부 요약·전사 채팅·공유·TXT 저장·Google Drive 업로드는 사용자가 명시적으로 선택하거나 켠 자동 업로드에만 앱 경계를 넘습니다. 실제 Drive 계정 승인·계정 전환은 별도 실기기 확인이 필요합니다.
 
 > [!NOTE]
 > **배포 정책:** Coreline은 권리 보유자로서 자체 릴리스의 배포 여부를 결정할 수 있습니다. Codex 관련 연동만으로 별도의 “Codex 정식 배포 승인”이 필요한 것은 아닙니다. 다만 배포 시에는 제3자 구성요소의 고지·라이선스와 사용하는 서비스의 적용 약관을 준수해야 합니다. 이 저장소의 개인 학습용 라이선스는 제3자에게 재배포 권한을 부여하지 않습니다.
@@ -62,7 +62,7 @@
 | ✨ **선택적 요약** | 사용자 동의 후 구간 요약·통합·저장 진행률 표시, 목록 완료 상태와 요약 공유 |
 | 💬 **전사 근거 채팅** | 완료 전사의 관련 구간만 보내는 빠른 질문, 사용자 선택 전체 정밀 탐색, 메시지 결합형 근거, 고정 입력창, 검증 근거·주변 문맥 확인 후 즉시 대화 복귀 |
 | 🧭 **완료 결과 이동** | 완료 CTA 영구 복원, 정확한 결과 상세 열기, 완료 알림 딥링크, 삭제·손상 target 안전 폴백 |
-| 🔐 **보안 경계** | OAuth token은 Android Keystore 보호·loopback state 선검증, Drive access token은 메모리 요청 범위에서만 사용, Whisper 모델은 고정 revision/SHA-256 검증, 완료 target은 type/ID만 저장, 전사 원문 자동 전송 금지 |
+| 🔐 **보안 경계** | OAuth token은 Android Keystore 보호·loopback state 선검증, Drive access token은 메모리 요청 범위에서만 사용하고 연결 계정은 일방향 binding으로 고정, Release Whisper 모델·native source·AAB signer·Gradle dependency는 SHA-256 검증, 결과 삭제 시 요약·채팅·검색·대기 Drive 작업도 연쇄 정리 |
 | 📊 **벤치마크** | RTF, 처리 시간, 기기 정보, CSV v2 결과와 session identity 기록 |
 
 ## 📱 앱 화면
@@ -223,20 +223,11 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 ### 3. 전체 품질 게이트
 
 ```bash
-# 앱·OAuth 테스트, Android lint, Debug/Release 산출물과 보안 gate 확인
-./gradlew \
-  :app:testDebugUnitTest \
-  :codex-oauth-android:testDebugUnitTest \
-  :app:lintDebug \
-  :app:lintRelease \
-  :app:assembleDebug \
-  :app:assembleRelease \
-  :app:assembleDeviceTest \
-  :app:assembleDeviceTestAndroidTest \
-  :app:bundleRelease \
-  :app:verify16KbAlignment \
-  :app:verifyReleaseSurface
+# 앱·OAuth 테스트, Debug/Release lint·build, native source·asset·Release surface·16KB gate
+./gradlew :app:releaseQualityGate
 ```
+
+이 태스크는 외부 계정·기기·서명 secret 없이 실행됩니다. 실장비 격리 테스트 APK가 필요할 때는 `:app:assembleDeviceTest :app:assembleDeviceTestAndroidTest`를 별도로 실행합니다. 실제 배포 AAB는 quality gate와 서명 검증을 강제하는 `:app:productionReleaseBundle`만 사용합니다.
 
 ### 4. 기본 사용 흐름
 
@@ -255,14 +246,14 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 | 검증 항목 | 최신 결과 |
 |---|---|
-| 앱 JVM / Robolectric / Compose | **272 passed / 0 failed / 0 skipped** · `MainActivity singleTask`, Drive 연결 오류 분류·연결 해제·자동 OFF 취소, 중복 work 차단, cache TXT·308 resumable 요청과 완료 알림·TXT·공유 계약 확인 |
+| 앱 JVM / Robolectric / Compose | **284 passed / 0 failed / 0 errors / 0 skipped** · Release model/audio 입력 정책, Drive 계정 binding·구 schema 재인증, 삭제 cascade와 채팅 최신 답변·근거 이동·200% 글자 회귀 확인 |
 | OAuth 모듈 | **47 passed / 0 failed / 0 skipped** · state 누락/불일치 loopback callback 차단과 Custom Tab `NEW_TASK` flag 병합·보존·idempotency 회귀 포함 |
-| Android lint / 산출물 | API 36 Release lint **0 errors / 40 warnings**, Release APK/AAB, 16KB alignment, Release surface gate 통과 |
-| 배포 서명 파이프라인 | keyless gate fail-closed, 일회성 외부 JKS로 signed AAB·`jarsigner`·SHA-256 provenance 종단간 검증 후 key 삭제 |
+| Android lint / 산출물 | API 36 Release lint **0 errors / 41 warnings**, Debug lint **0 errors / 38 warnings**, Debug/Release APK, 16KB alignment, asset provenance, Release surface·native logger gate 통과 |
+| 배포·공급망 | Gradle **8.14.5** distribution/wrapper checksum, strict dependency verification, full-SHA Actions, 실제 native checkout 검증과 `-x` 차단. 합성 JKS로 signer 불일치 실패·일치 성공 및 signer/native provenance를 종단간 확인 후 key·signed 산출물 삭제 |
 | Samsung P0 | 데이터 보존 설치, 완료 CTA·알림 딥링크·cold start 복원, 외부 인증 고아 task 복구, 프로세스 사망 뒤 첫 전사 탭, 네 탭·빠른 전환·홈 복귀 통과 |
 | Samsung P1 자동 smoke | 격리 deviceTest 8건 통과·실마이크/AICore 5건 opt-in 건너뜀, OAuth Keystore 2건 통과 |
 | 녹음 입력 전환 | 일반 입력 분류만 actor로 직렬화, 일시적 미확정 경로 확인, 변경 시 기존 청크 확정→새 청크 재시작, 200% 글자 안내 자동 검증 |
-| Google Drive 직접 업로드 | `drive.file` 단일 scope, 원문·token·경로 없는 job metadata, 연결 해제·자동 OFF 시 대기/실행 job 취소, `KEEP` 중복 차단, 308 `Range`·redirect 차단 자동 검증. 실제 Google 계정 승인·외부 업로드는 미실행 |
+| Google Drive 직접 업로드 | `drive.file` 단일 scope, 원문·token·계정명·경로 없는 job metadata, 일방향 계정 binding 불일치 fail-closed, 구 schema 재인증, 연결 해제·자동 OFF 취소, 308 `Range`·redirect 차단 자동 검증. 실제 Google 계정 승인·외부 업로드는 미실행 |
 | 완료 상세 안정성 | 연속 클릭·가로/세로 회전·닫기·재진입 시 중복 dialog 없음 |
 | 공유 안정성 | 요약/TXT chooser 취소, handler 없음·보안 예외·provider/쓰기 실패 처리 통과 |
 | 장시간 가져오기 | bounded stream copy, `.part → final`, 실패 partial 정리 자동 검증 |
@@ -286,7 +277,7 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 | 구분 | 현재 상태 | 실제 릴리스 시 절차 |
 |---|---|---|
 | 기능·보안 소스 | **완료** | 코드 변경 시 영향 범위 회귀 검증 |
-| 서명 파이프라인 | **구현·종단간 검증 완료** | Coreline upload key를 보호 환경에서 주입해 `:app:productionReleaseBundle` 실행 |
+| 서명 파이프라인 | **품질 gate 강제·종단간 검증 완료** | Coreline upload key를 보호 환경에서 주입해 `:app:productionReleaseBundle` 실행. gate·signing 실패 시 AAB/provenance 없음 |
 | 배포 운영 | 릴리스별 결정 | 배포 채널·버전·고지·약관·단계적 rollout 확인 |
 
 기능·자동·사용자 조작 테스트는 완료 상태입니다. 위 항목은 선택한 릴리스에 필요한 운영 절차이며, Codex 관련 별도 공식 승인 gate는 아닙니다. keystore를 만들거나 저장하지 않고 CI secret 또는 로컬 환경 변수로만 주입하는 절차는 [`docs/PRODUCTION_SIGNING.md`](docs/PRODUCTION_SIGNING.md)를 확인하세요.
@@ -347,6 +338,8 @@ third_party/whisper.cpp.lock          # 고정 upstream commit
 | [`docs/BUILD_WHISPER.md`](docs/BUILD_WHISPER.md) | 고정 whisper.cpp source와 native build |
 | [`docs/ANDROID_16KB_PAGE_SIZE.md`](docs/ANDROID_16KB_PAGE_SIZE.md) | Android 16KB page size 대응 |
 | [`docs/PRODUCTION_SIGNING.md`](docs/PRODUCTION_SIGNING.md) | 외부 keystore 기반 signed AAB·provenance 생성 절차 |
+| [`dev-plan/implement_20260828_100453.md`](dev-plan/implement_20260828_100453.md) | native source·signer·빌드 공급망·모델 입력·Drive binding·삭제 수명주기 보안 강화 |
+| [`dev-plan/implement_20260828_080506.md`](dev-plan/implement_20260828_080506.md) | 통합 release quality gate와 프로덕션 AAB 생성 전 검사 강제 |
 | [`docs/SECURITY_REVIEW_20260815.md`](docs/SECURITY_REVIEW_20260815.md) | 배포 전 보안 검토와 적용 결과 |
 | [`dev-plan/implement_20260815_080304.md`](dev-plan/implement_20260815_080304.md) | API 36·모델 무결성·OAuth state-first·production signing 구현 계획/결과 |
 | [`docs/DEVICE_16KB_TEST_REPORT.md`](docs/DEVICE_16KB_TEST_REPORT.md) | APK/ELF 실측 결과 |

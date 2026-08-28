@@ -120,7 +120,12 @@ class TranscriptChatScreenTest {
             .performSemanticsAction(SemanticsActions.OnClick)
 
         compose.onNodeWithText("근거 확인").assertIsDisplayed()
+        compose.onNodeWithText("현재 구간 1/2").assertIsDisplayed()
         compose.onNodeWithContentDescription("검증된 근거 구간 구간 1/2").assertExists()
+        compose.onNodeWithText("다음 구간").performClick()
+        compose.onNodeWithText("현재 구간 2/2").assertIsDisplayed()
+        compose.onNodeWithText("이전 구간").assertIsEnabled().performClick()
+        compose.onNodeWithText("현재 구간 1/2").assertIsDisplayed()
         compose.onNodeWithText("← 대화로 돌아가기").performClick()
         compose.onNodeWithText("근거 확인").assertDoesNotExist()
         compose.onNodeWithText("저장된 답변 [U0001]").assertExists()
@@ -235,6 +240,45 @@ class TranscriptChatScreenTest {
 
         compose.onNodeWithContentDescription("전사 질문 전송").assertIsDisplayed()
         compose.onNodeWithContentDescription("전사 채팅 재시도").assertIsDisplayed()
+        val retryBounds = compose.onNodeWithContentDescription("전사 채팅 재시도")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(retryBounds.width > retryBounds.height)
+        assertFalse(shouldStackChatRetryAction(1.3f))
+        assertTrue(shouldStackChatRetryAction(2f))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun restoredLongConversationRevealsNewestAnswer() {
+        val history = buildList {
+            repeat(12) { index ->
+                add(
+                    TranscriptChatSessionStore.Message(
+                        role = TranscriptChatSessionStore.Role.USER,
+                        text = "합성 질문 $index",
+                        timestampMs = index * 2L,
+                    ),
+                )
+                add(
+                    TranscriptChatSessionStore.Message(
+                        role = TranscriptChatSessionStore.Role.ASSISTANT,
+                        text = if (index == 11) "최신 합성 답변" else "합성 답변 $index",
+                        timestampMs = index * 2L + 1L,
+                    ),
+                )
+            }
+        }
+
+        render(
+            baseState().copy(
+                phase = TranscriptChatPhase.COMPLETED,
+                indexReady = true,
+                messages = history,
+            ),
+        )
+
+        compose.waitForIdle()
+        compose.onNodeWithText("최신 합성 답변").assertIsDisplayed()
     }
 
     @Test

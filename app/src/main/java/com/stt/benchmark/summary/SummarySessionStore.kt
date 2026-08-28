@@ -29,6 +29,13 @@ class SummarySessionStore(context: Context) {
 
     fun find(source: SummaryRequestPolicy.Source): Entry? = read(fileFor(source))
 
+    fun delete(source: SummaryRequestPolicy.Source): Boolean {
+        if (!source.id.matches(SOURCE_ID_REGEX)) return false
+        val file = fileFor(source)
+        AtomicFile(file).delete()
+        return !file.exists()
+    }
+
     fun saveCompleted(
         source: SummaryRequestPolicy.Source,
         summary: String,

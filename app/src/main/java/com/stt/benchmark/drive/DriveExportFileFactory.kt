@@ -49,6 +49,13 @@ class DriveExportFileFactory(
         }
     }
 
+    @Synchronized
+    fun deleteJobs(jobIds: Set<String>): Boolean = jobIds.all { jobId ->
+        if (!jobId.matches(DriveUploadJob.SAFE_ID)) return@all false
+        val directory = File(exportRoot(), jobId)
+        !directory.exists() || directory.deleteRecursively()
+    }
+
     private fun create(
         job: DriveUploadJob,
         artifact: DriveArtifact,

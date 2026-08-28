@@ -25,6 +25,25 @@
 
 이번 변경의 자동 검증은 API 36 Release build, 모델 무결성 단위 테스트, OAuth loopback state-first 단위 테스트, keyless signing gate의 의도된 실패, 저장소 밖의 일회성 test keystore를 사용한 signed AAB/provenance 종단간 성공을 포함한다. 테스트 keystore는 생성 직후 삭제했으며 저장소에 남기지 않았다.
 
+## 2026-08-28 보강 검토 및 적용
+
+후속 보안 검토에서 높은 위험으로 분류한 “lock 문자열은 고정됐지만 실제 native build source는 증명되지 않음”과 빌드 도구 취약 기준선을 우선 처리했다. 중간 위험 중 release 모델 입력, Drive 계정 혼선, 결과 삭제 뒤 파생 데이터 잔존, native Release 로그도 같은 회귀 묶음에서 보강했다. 구현·검증 정본은 [`../dev-plan/implement_20260828_100453.md`](../dev-plan/implement_20260828_100453.md)다.
+
+| 항목 | 적용 결과 |
+|---|---|
+| 실제 native source | production gate가 `whisper.cpp` HEAD·tree·remote·version·추적/미추적 clean 상태를 검증하고 provenance에 commit/tree/version 기록 |
+| signer identity | 승인 certificate DER SHA-256을 필수 입력으로 받고 AAB 모든 content signer의 leaf certificate와 비교. `-x`와 signed `bundleRelease` 직접 호출 차단 |
+| Gradle·dependency | Gradle 8.14.5 distribution/wrapper SHA-256, strict `verification-metadata.xml`, JitPack·포괄 local binary 입력 제거, workflow Action full SHA 고정 |
+| Kotlin cache | Compose/Kotlin 호환성을 유지하기 위해 1.9.22는 유지하되 Kotlin compile task의 Gradle build cache read/write 경로 비활성화 |
+| native parser 입력 | Release는 catalog 이름·크기·SHA-256 모델만 선택·서비스 실행 허용. 오디오 import는 7개 허용 확장자와 private `imported_audio/` 경계 사용 |
+| Drive 계정 | 계정명·token을 저장하지 않고 일방향 binding만 보관하며 최초 승인과 401 재승인에서 동일 계정 확인. 구 schema는 재인증 전 업로드 불가 |
+| 삭제 수명주기 | 결과보다 먼저 summary/chat/search/Drive work metadata/cache를 source 단위로 정리하고 GUI에 원본 오디오 유지 범위를 명시 |
+| Release 로그 | JNI와 upstream whisper logger를 Release 무출력 callback으로 고정하고 세 native init 진입점을 surface gate에서 확인 |
+
+실패 주입은 미추적 native 파일, 변조 dependency checksum, production `-x`, signing secret 누락, 합성 AAB signer fingerprint 불일치를 각각 차단했다. 정상 경로는 `releaseQualityGate` 207 tasks, 앱 284건, OAuth 47건, Debug/Release lint 오류 0건, 합성 signer 일치 AAB/provenance까지 통과했다. 합성 keystore와 signed 산출물은 검증 직후 삭제했다.
+
+잔여 위험은 앱 내부 전사·요약·채팅 파일의 일괄 암호화/앱 잠금, 실제 Google 계정 전환, 실제 Coreline upload certificate와 Play Console, malformed audio/model fuzzing, R8·화면 보호다. 특히 파일 암호화는 대용량 checkpoint와 프로세스 사망 복구 schema migration이 필요해 이번 회귀 최소화 범위에서 의도적으로 분리했다. 자동 테스트 성공은 루팅·포렌식 환경의 평문 노출 위험까지 제거했다는 의미가 아니다.
+
 ## 심각도 기준
 
 | 등급 | 의미 |

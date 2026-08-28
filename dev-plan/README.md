@@ -1,6 +1,6 @@
 # 개발 계획 인덱스
 
-기준일: `2026-08-26 KST`
+기준일: `2026-08-28 KST`
 
 `implement_*.md`는 각 요청 시점의 범위·판정·검증 기록이다. 오래된 문서의 미완료 체크박스는 당시 상태를 보존하므로 현재 잔여 작업으로 해석하지 않는다.
 
@@ -14,6 +14,8 @@
 
 | 문서 | 완료 범위 |
 |---|---|
+| [`implement_20260828_100453.md`](implement_20260828_100453.md) | 실제 native source·AAB signer, Gradle/dependency 공급망, Release model/audio 경계, Drive 계정 binding, 삭제 수명주기, native 무로그 강화와 회귀 0 자동 검증 |
+| [`implement_20260828_080506.md`](implement_20260828_080506.md) | 통합 `releaseQualityGate`, 프로덕션 AAB 전 검사 강제, secret 선노출 차단, 실패 산출물 정리 |
 | [`implement_20260826_144432.md`](implement_20260826_144432.md) | OAuth Custom Tab task 격리, `MainActivity singleTask`, 외부 인증 고아 task·전사 탭 재진입 회귀 수정 |
 | [`implement_20260816_090437.md`](implement_20260816_090437.md) | 전사 기반 AI 대화·근거 viewer 디자인 정합성, 공용 하단 내비게이션, system inset |
 | [`implement_20260815_080304.md`](implement_20260815_080304.md) | API 36, 모델 무결성, OAuth state-first, production signing pipeline |

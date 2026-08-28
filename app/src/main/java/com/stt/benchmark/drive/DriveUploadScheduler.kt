@@ -17,6 +17,8 @@ class DriveUploadScheduler(
     private val store: DriveUploadStore = DriveUploadStore(context.applicationContext),
     private val workManager: WorkManager = WorkManager.getInstance(context.applicationContext),
 ) {
+    private val exportFiles = DriveExportFileFactory(context.applicationContext)
+
     fun enqueueManual(source: TranscriptSourceRef, artifacts: Set<DriveArtifact>): DriveUploadJob =
         store.enqueue(source, artifacts).also(::enqueue)
 
@@ -38,6 +40,12 @@ class DriveUploadScheduler(
         val job = store.runnableJob(jobId) ?: return false
         enqueue(job)
         return true
+    }
+
+    fun removeSource(source: TranscriptSourceRef): Boolean {
+        val cancellation = store.removeSource(source)
+        applyCancellation(cancellation)
+        return exportFiles.deleteJobs(cancellation.cancelJobIds)
     }
 
     private fun applyCancellation(cancellation: DriveWorkCancellation) {

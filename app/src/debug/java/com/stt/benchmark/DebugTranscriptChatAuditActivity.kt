@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -13,7 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -30,6 +31,7 @@ import com.stt.benchmark.data.TranscriptSourceType
 import com.stt.benchmark.ui.AppDestination
 import com.stt.benchmark.ui.ArchiveBottomBar
 import com.stt.benchmark.ui.SystemBarAppearance
+import com.stt.benchmark.ui.shouldShowNavigationLabels
 import com.stt.benchmark.ui.chat.TranscriptChatScreen
 import com.stt.benchmark.ui.theme.SttBenchmarkTheme
 
@@ -45,9 +47,9 @@ class DebugTranscriptChatAuditActivity : ComponentActivity() {
         val forceLargeText = intent.getBooleanExtra(EXTRA_LARGE_TEXT, false)
         setContent {
             val deviceDensity = LocalDensity.current
-            var scenario by remember { mutableStateOf(initialScenario) }
-            var mode by remember { mutableStateOf(TranscriptChatMode.QUICK) }
-            var draft by remember { mutableStateOf(SYNTHETIC_QUESTION) }
+            var scenario by rememberSaveable { mutableStateOf(initialScenario) }
+            var mode by rememberSaveable { mutableStateOf(TranscriptChatMode.QUICK) }
+            var draft by rememberSaveable { mutableStateOf(SYNTHETIC_QUESTION) }
             val state = syntheticState(scenario, mode, draft)
             val content: @Composable () -> Unit = {
                 SttBenchmarkTheme {
@@ -62,7 +64,7 @@ class DebugTranscriptChatAuditActivity : ComponentActivity() {
                                 ArchiveBottomBar(
                                     selectedDestination = AppDestination.LIBRARY,
                                     recordingActive = false,
-                                    showLabels = true,
+                                    showLabels = shouldShowNavigationLabels(LocalDensity.current.fontScale),
                                     onNavigate = {},
                                 )
                             },
@@ -83,7 +85,9 @@ class DebugTranscriptChatAuditActivity : ComponentActivity() {
                                 },
                                 onDeleteConversation = { scenario = SCENARIO_EMPTY },
                                 document = syntheticDocument(),
-                                modifier = Modifier.padding(padding),
+                                modifier = Modifier
+                                    .padding(padding)
+                                    .consumeWindowInsets(padding),
                             )
                         }
                     }

@@ -10,8 +10,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // whisper.cpp pre-built AAR 배포용 (커뮤니티 mirror)
-        maven { url = uri("https://jitpack.io") }
     }
 }
 
